@@ -63,6 +63,7 @@ def cmd_run(args):
     raw, worked = pipeline.collect(targets, sources, params["limit"])
     result = pipeline.process(raw, targets, config["dictionary"], config["our_pay"], params["min_sample"])
     result["sources"] = [pipeline.SOURCE_TITLES.get(s, s) for s in worked]
+    result["raw"] = raw  # для вкладки «Сводка»: сколько собрано с каждого сайта
 
     storage = Storage(args.db)
     storage.save_run(result["date"], worked, result["stats"])

@@ -25,8 +25,9 @@ REPORT = "Отчёт"
 DASHBOARD = "Дашборд"
 OTHER = "Прочее (не по конфигурации)"
 VACANCIES = "Вакансии"
-OUTPUT_SHEETS = [REPORT, DASHBOARD, OTHER, VACANCIES]
-SHEET_ORDER = [REPORT, DASHBOARD, SETTINGS, OUR_PAY, DICTIONARY, OTHER, VACANCIES]
+SUMMARY = "Сводка"
+OUTPUT_SHEETS = [REPORT, SUMMARY, DASHBOARD, OTHER, VACANCIES]
+SHEET_ORDER = [REPORT, SUMMARY, DASHBOARD, SETTINGS, OUR_PAY, DICTIONARY, OTHER, VACANCIES]
 
 STATUS_LOW = "ниже рынка"
 STATUS_OK = "в вилке"
@@ -441,6 +442,7 @@ def write_report(path, result, history, new_synonyms):
              SOURCE_NAMES.get(v["source"], v["source"]), _url(v)] for v in used],
            [32, 14, 45, 16, 13, 11, 11, 30, 22, 14, 14, 20], money_cols=(5,), link_cols=(12,))
 
+    _write_summary(wb.create_sheet(SUMMARY), result)
     _write_dashboard(wb.create_sheet(DASHBOARD), result, history)
 
     if new_synonyms:
@@ -527,6 +529,82 @@ def _write_dashboard(ws, result, history):
         if len(dates) < 2:
             ws.cell(row=last_row + 1, column=1,
                     value="Линии появятся после второго замера").font = Font(italic=True, color="7F7F7F")
+
+
+def _write_summary(ws, result):
+    """Сколько вакансий собрано с каждого сайта и что с ними стало."""
+    from collections import Counter
+
+    raw = result.get("raw", [])
+    collected = Counter(v["source"] for v in raw)
+    unique = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in raw})
+    used = Counter(v["source"] for v in result["used"])
+    other = Counter(v["source"] for v in result["other"])
+    with_salary = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in raw
+                                               if v.get("salary_rub")})
+
+    ws["A1"] = "Сводка по сбору"
+    ws["A1"].font = Font(bold=True, size=16)
+    ws["A2"] = f"Дата: {result['date']:%d.%m.%Y}"
+    ws["A2"].font = Font(color="7F7F7F")
+    for col, width in zip("ABCDEFG", (36, 16, 16, 16, 16, 18, 16)):
+        ws.column_dimensions[col].width = width
+
+    # По сайтам
+    ws["A4"] = "По сайтам"
+    ws["A4"].font = Font(bold=True, size=13)
+    _header_row(ws, 5, ["Сайт", "Найдено по всем запросам", "Уникальных вакансий", "С зарплатой",
+                        "В расчёте", "В «Прочее»", "Доля в расчёте"])
+    ws.row_dimensions[5].height = 32
+    row = 6
+    for source in sorted(collected, key=lambda k: -collected[k]):
+        values = [SOURCE_NAMES.get(source, source), collected[source], unique[source], with_salary[source],
+                  used[source], other[source], used[source] / unique[source] if unique[source] else 0]
+        for c, value in enumerate(values, 1):
+            cell = ws.cell(row=row, column=c, value=value)
+            cell.border = BORDER
+            if c == 7:
+                cell.number_format = "0%"
+        row += 1
+    total = [sum(collected.values()), sum(unique.values()), sum(with_salary.values()),
+             sum(used.values()), sum(other.values())]
+    for c, value in enumerate(["Всего", *total, total[3] / total[1] if total[1] else 0], 1):
+        cell = ws.cell(row=row, column=c, value=value)
+        cell.font, cell.border = Font(bold=True), BORDER
+        if c == 7:
+            cell.number_format = "0%"
+
+    # Что отсеяно
+    row += 2
+    ws.cell(row=row, column=1, value="Что отсеяно при чистке").font = Font(bold=True, size=13)
+    _header_row(ws, row + 1, ["Причина", "Вакансий"])
+    row += 2
+    for reason, count in result.get("dropped_detail", {}).items():
+        ws.cell(row=row, column=1, value=reason).border = BORDER
+        ws.cell(row=row, column=2, value=count).border = BORDER
+        row += 1
+    reasons = Counter("должность не отслеживается в этой локации" if v["reason"].startswith("«") else v["reason"]
+                      for v in result["other"])
+    for reason, count in reasons.most_common():
+        ws.cell(row=row, column=1, value=f"в «Прочее»: {reason}").border = BORDER
+        ws.cell(row=row, column=2, value=count).border = BORDER
+        row += 1
+
+    # По должностям
+    row += 1
+    ws.cell(row=row, column=1, value="По должностям (все локации)").font = Font(bold=True, size=13)
+    _header_row(ws, row + 1, ["Должность", "Собрано по запросам", "В расчёте", "В «Прочее»"])
+    row += 2
+    by_target = Counter(v["target_position"] for v in raw)
+    by_used = Counter(v["position"] for v in result["used"])
+    by_other = Counter(v["target_position"] for v in result["other"])
+    start = row
+    for position in dict.fromkeys(s["position"] for s in result["stats"]):
+        for c, value in enumerate([position, by_target[position], by_used[position], by_other[position]], 1):
+            ws.cell(row=row, column=c, value=value).border = BORDER
+        row += 1
+    if row > start:
+        ws.auto_filter.ref = f"A{start - 1}:D{row - 1}"
 
 
 def _header_row(ws, row, titles):
