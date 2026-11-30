@@ -1,6 +1,7 @@
 """Цепочка мониторинга: собрать данные → убрать дубли и ошибки → привести
 должности к единому виду → посчитать показатели → сравнить с вилками банка."""
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from dataclasses import asdict
 from datetime import date
@@ -58,16 +59,26 @@ def collect(targets, sources, limit):
         if isinstance(src, HHSource):
             rates.update(src.currency_rates())
     raw, worked = [], set()
-    for i, target in enumerate(targets, 1):
-        got = 0
+    jobs = []
+    for target in targets:
         queries = [q.strip() for q in target["query"].split(";") if q.strip()] or [target["position"]]
-        for src in sources:
-            items = []
+        jobs += [(target, src, queries) for src in sources]
+
+    def fetch(job):
+        target, src, queries = job
+        items = []
+        with src.parallel:
             for query in queries:
                 try:
                     items += src.search(query, limit, target["location"])
                 except Exception as exc:  # один сайт упал - продолжаем с другими
                     log.error("%s / %s: %s", src.title, query, exc)
+        return target, src, items
+
+    # Несколько запросов идут одновременно (не больше max_parallel к одному сайту)
+    workers = sum(src.max_parallel for src in sources)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for done, (target, src, items) in enumerate(pool.map(fetch, jobs), 1):
             for v in items:
                 d = asdict(v)
                 d["salary_rub"] = v.salary_rub(rates)
@@ -76,8 +87,8 @@ def collect(targets, sources, limit):
                 raw.append(d)
             if items:
                 worked.add(src.name)
-            got += len(items)
-        log.info("[%d/%d] %s, %s: собрано %d", i, len(targets), target["position"], target["location"], got)
+            log.info("[%d/%d] %s, %s, %s: собрано %d", done, len(jobs), target["position"],
+                     target["location"], src.title, len(items))
     return raw, [s.name for s in sources if s.name in worked]
 
 

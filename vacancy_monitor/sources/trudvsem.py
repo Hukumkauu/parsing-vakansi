@@ -3,7 +3,7 @@ from ..models import Vacancy, experience_from_years
 from ..skills import clean_html, extract_skills
 from .base import BaseSource
 
-API = "http://opendata.trudvsem.ru/api/v1"
+API = "https://opendata.trudvsem.ru/api/v1"
 
 # Коды регионов (первые 2 цифры кода ФНС + 11 нулей)
 REGIONS = {
