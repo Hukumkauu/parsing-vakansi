@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 
-from vacancy_monitor import pipeline
+from vacancy_monitor import html_report, pipeline
 from vacancy_monitor.sources import SOURCES, build_sources
 from vacancy_monitor.storage import Storage
 from vacancy_monitor.workbook import WorkbookLocked, create_template, read_config, write_report
@@ -85,9 +85,12 @@ def cmd_run(args):
           f"ошибки в зарплате {d['ошибка в зарплате']}, выбросы {d['выброс']}, без зарплаты {d['без зарплаты']}")
     if result["new_synonyms"]:
         print(f"В словарь добавлено новых названий для проверки: {len(result['new_synonyms'])}")
+    page = html_report.build(result, os.path.splitext(args.file)[0] + ".html", params["min_sample"])
     print(f"\nОтчёт обновлён: {os.path.abspath(args.file)}")
+    print(f"Страница с подбором по профессии: {os.path.abspath(page)}")
     if args.open and sys.platform == "win32":
         os.startfile(os.path.abspath(args.file))
+        os.startfile(os.path.abspath(page))
     return 0
 
 

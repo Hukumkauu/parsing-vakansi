@@ -1,0 +1,301 @@
+"""Отчёт-страница: открывается в браузере одним файлом, без сервера.
+
+Сверху общие показатели и рейтинги, затем «Подбор»: человек выбирает
+профессию и город, нажимает «Показать» и видит рыночную зарплату, вилку
+банка и список вакансий со ссылками на сайты.
+"""
+import html
+import json
+import os
+from collections import Counter, defaultdict
+from statistics import median
+
+SOURCE_NAMES = {"hh": "HeadHunter", "trudvsem": "Работа России", "superjob": "SuperJob"}
+
+SPHERES = {
+    "IT": ["Python-разработчик", "Java-разработчик", "Frontend-разработчик", "1С-программист", "DevOps-инженер",
+           "Аналитик данных", "Data Scientist", "Системный аналитик", "Бизнес-аналитик", "Тестировщик",
+           "Системный администратор", "Специалист технической поддержки",
+           "Специалист по информационной безопасности", "Менеджер проектов", "Продакт-менеджер",
+           "UX/UI-дизайнер"],
+    "Финансы и банк": ["Бухгалтер", "Экономист", "Финансовый аналитик", "Риск-менеджер",
+                       "Специалист по комплаенсу", "Андеррайтер", "Кредитный специалист",
+                       "Специалист по взысканию", "Аудитор", "Операционист", "Клиентский менеджер",
+                       "Менеджер по продажам", "Оператор контакт-центра"],
+    "Общие функции": ["Юрист", "HR-менеджер", "Рекрутер", "Маркетолог"],
+}
+SPHERE_OF = {p: sphere for sphere, items in SPHERES.items() for p in items}
+
+
+def esc(value):
+    return html.escape(str(value if value is not None else ""))
+
+
+def money(value):
+    if not value:
+        return "—"
+    return f"{round(value / 1000):,}".replace(",", " ") + " тыс. ₽"
+
+
+def _int(n):
+    return f"{n:,}".replace(",", " ")
+
+
+def bar(value, maximum, label):
+    width = 0 if not maximum or not value else max(2, round(value / maximum * 100))
+    return f'<div class="bar"><div class="fill" style="width:{width}%"></div><span>{esc(label)}</span></div>'
+
+
+CSS = """
+:root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--line:#e3e6ee;
+--accent:#3b6ef5;--accent-soft:#dfe7fe;--low:#c8372d;--ok:#1a8f4c;--high:#2f6db5}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1b1f29;--text:#e7e9ef;
+--muted:#99a0b0;--line:#2c3240;--accent:#7b9dff;--accent-soft:#27324f;--low:#f0786e;--ok:#4cc27f;--high:#7fb0f0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:21px;margin:36px 0 12px}h3{margin:0 0 8px;font-size:18px}
+.muted{color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:20px}
+.kpi,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi b{display:block;font-size:24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+ol.list{margin:4px 0;padding-left:22px}
+.table-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:720px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--muted);user-select:none;white-space:nowrap;background:var(--card)}
+table.sortable th{cursor:pointer}table.sortable th:hover{color:var(--text)}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.bar{position:relative;background:var(--accent-soft);border-radius:6px;height:22px;min-width:110px;overflow:hidden}
+.bar .fill{position:absolute;inset:0 auto 0 0;background:var(--accent);opacity:.75}
+.bar span{position:relative;padding:0 8px;font-size:13px;line-height:22px;white-space:nowrap}
+.picker{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.picker label{display:flex;flex-direction:column;font-size:13px;color:var(--muted);gap:4px}
+select,button.go{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);min-width:220px}
+button.go{background:var(--accent);color:#fff;border-color:var(--accent);cursor:pointer;min-width:140px;font-weight:600}
+.result{margin-top:16px}
+.big{font-size:30px;font-weight:700}
+.status{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;color:#fff}
+.st-low{background:var(--low)}.st-ok{background:var(--ok)}.st-high{background:var(--high)}.st-none{background:var(--muted)}
+.range{position:relative;height:14px;background:var(--accent-soft);border-radius:7px;margin:12px 0 4px}
+.range .iqr{position:absolute;top:0;bottom:0;background:var(--accent);opacity:.6;border-radius:7px}
+.range .med{position:absolute;top:-4px;bottom:-4px;width:3px;background:var(--text)}
+.range .ours{position:absolute;top:3px;bottom:3px;border:2px solid var(--ok);border-radius:4px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.filters button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:4px 12px;cursor:pointer;font:inherit;font-size:14px}
+.filters button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+a{color:var(--accent)}
+.note{font-size:13px;color:var(--muted);margin-top:6px}
+@media (max-width:480px){select,button.go{min-width:100%}.picker label{width:100%}}
+"""
+
+JS = r"""
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const pos = document.getElementById('pos'), loc = document.getElementById('loc');
+const out = document.getElementById('result');
+const fmt = v => v ? Math.round(v / 1000).toLocaleString('ru-RU') + ' тыс. ₽' : '—';
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function fillLocations() {
+  loc.innerHTML = '';
+  const items = DATA.rows.filter(r => r.position === pos.value);
+  for (const r of items) { const o = el('option', '', r.location + (r.median ? '' : ' (мало данных)')); o.value = r.location; loc.appendChild(o); }
+}
+function show() {
+  const r = DATA.rows.find(x => x.position === pos.value && x.location === loc.value);
+  out.innerHTML = '';
+  if (!r) return;
+  const card = el('div', 'card');
+  card.appendChild(el('h3', '', r.position + ', ' + r.location));
+  if (r.median) {
+    card.appendChild(el('div', 'muted', 'Медиана рыночной зарплаты'));
+    card.appendChild(el('div', 'big', fmt(r.median)));
+    card.appendChild(el('div', '', 'Половина вакансий платит от ' + fmt(r.p25) + ' до ' + fmt(r.p75)));
+    const lo = Math.min(r.p25, r.our_min || r.p25) * 0.9, hi = Math.max(r.p75, r.our_max || r.p75) * 1.1;
+    const pct = v => ((v - lo) / (hi - lo) * 100).toFixed(1) + '%';
+    const range = el('div', 'range');
+    const iqr = el('div', 'iqr'); iqr.style.left = pct(r.p25); iqr.style.width = `calc(${pct(r.p75)} - ${pct(r.p25)})`; range.appendChild(iqr);
+    if (r.our_min && r.our_max) { const o = el('div', 'ours'); o.style.left = pct(r.our_min); o.style.width = `calc(${pct(r.our_max)} - ${pct(r.our_min)})`; range.appendChild(o); }
+    const m = el('div', 'med'); m.style.left = pct(r.median); range.appendChild(m);
+    card.appendChild(range);
+    card.appendChild(el('div', 'note', 'Синяя полоса: от 25 до 75 перцентиля; чёрная черта: медиана; зелёная рамка: вилка банка'));
+  } else {
+    card.appendChild(el('p', '', 'Вакансий с зарплатой меньше ' + DATA.min_sample + ' - медиана не считается, чтобы не вводить в заблуждение.'));
+  }
+  const p = el('p'); p.textContent = 'Вакансий с зарплатой: ' + r.count + (r.by_source ? ' · ' + r.by_source : ''); card.appendChild(p);
+  if (r.our_min || r.our_max) {
+    const q = el('p'); q.appendChild(document.createTextNode('Вилка банка: ' + fmt(r.our_min) + ' – ' + fmt(r.our_max) + ' '));
+    const cls = {'ниже рынка': 'st-low', 'в вилке': 'st-ok', 'выше рынка': 'st-high'}[r.status] || 'st-none';
+    q.appendChild(el('span', 'status ' + cls, r.status));
+    if (r.deviation !== null) q.appendChild(document.createTextNode(' отклонение от медианы: ' + (r.deviation > 0 ? '+' : '') + (r.deviation * 100).toFixed(1) + '%'));
+    card.appendChild(q);
+  }
+  out.appendChild(card);
+  const list = DATA.vacancies[r.position + '|' + r.location] || [];
+  if (list.length) {
+    out.appendChild(el('h3', '', 'Вакансии (' + list.length + ')'));
+    const wrap = el('div', 'table-wrap'), t = el('table'), head = el('tr');
+    for (const h of ['Вакансия', 'Зарплата', 'Работодатель', 'Регион', 'Сайт', 'Ссылка']) head.appendChild(el('th', '', h));
+    t.appendChild(head);
+    for (const v of list) {
+      const tr = el('tr');
+      tr.appendChild(el('td', '', v.title)); tr.appendChild(el('td', 'num', fmt(v.salary)));
+      tr.appendChild(el('td', '', v.employer)); tr.appendChild(el('td', '', v.region)); tr.appendChild(el('td', '', v.source));
+      const td = el('td');
+      if (/^https:\/\//.test(v.url)) { const a = el('a', '', 'открыть'); a.href = v.url; a.target = '_blank'; a.rel = 'noopener'; td.appendChild(a); }
+      tr.appendChild(td); t.appendChild(tr);
+    }
+    wrap.appendChild(t); out.appendChild(wrap);
+  }
+}
+pos.addEventListener('change', fillLocations);
+document.getElementById('go').addEventListener('click', show);
+fillLocations();
+
+document.querySelectorAll('table.sortable').forEach(function (table) {
+  table.querySelectorAll('th').forEach(function (th, idx) {
+    th.addEventListener('click', function () {
+      const body = table.tBodies[0], rows = Array.from(body.rows), asc = th.dataset.dir !== 'asc';
+      table.querySelectorAll('th').forEach(h => delete h.dataset.dir); th.dataset.dir = asc ? 'asc' : 'desc';
+      rows.sort(function (a, b) {
+        let x = a.cells[idx].dataset.v, y = b.cells[idx].dataset.v;
+        if (x === undefined) { x = a.cells[idx].innerText; y = b.cells[idx].innerText; }
+        const nx = parseFloat(x), ny = parseFloat(y);
+        const r = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y), 'ru');
+        return asc ? r : -r;
+      });
+      rows.forEach(r => body.appendChild(r));
+    });
+  });
+});
+document.querySelectorAll('.filters button').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    document.querySelectorAll('.filters button').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+    const s = btn.dataset.sphere;
+    document.querySelectorAll('[data-sphere-row]').forEach(e => { e.style.display = (!s || e.dataset.sphereRow === s) ? '' : 'none'; });
+  });
+});
+"""
+
+
+def build(result, path, min_sample):
+    stats, used, raw = result["stats"], result["used"], result.get("raw", [])
+    positions = list(dict.fromkeys(s["position"] for s in stats))
+    unique_raw = {(v["source"], v["external_id"]) for v in raw}
+
+    # По профессиям во всех городах
+    by_pos = defaultdict(list)
+    for v in used:
+        by_pos[v["position"]].append(v["salary_rub"])
+    pos_median = {p: median(vals) for p, vals in by_pos.items() if len(vals) >= min_sample}
+    medians = sorted(pos_median.values())
+    top_pay = sorted(pos_median.items(), key=lambda x: -x[1])[:8]
+    top_demand = sorted(((p, len(v)) for p, v in by_pos.items()), key=lambda x: -x[1])[:8]
+    sources = Counter(SOURCE_NAMES.get(v["source"], v["source"]) for v in used)
+
+    def lst(items, fmt):
+        return "<ol class='list'>" + "".join(f"<li>{esc(p)} - {fmt(v)}</li>" for p, v in items) + "</ol>"
+
+    # Сферы
+    spheres = defaultdict(lambda: {"count": 0, "values": []})
+    for v in used:
+        sp = spheres[SPHERE_OF.get(v["position"], "Другое")]
+        sp["count"] += 1
+        sp["values"].append(v["salary_rub"])
+    max_cnt = max((s["count"] for s in spheres.values()), default=0)
+    sph_med = {k: median(s["values"]) for k, s in spheres.items() if s["values"]}
+    max_med = max(sph_med.values(), default=0)
+    sphere_rows = "".join(
+        f"<tr><td>{esc(k)}</td><td>{bar(s['count'], max_cnt, _int(s['count']))}</td>"
+        f"<td>{bar(sph_med.get(k), max_med, money(sph_med.get(k)))}</td></tr>"
+        for k, s in sorted(spheres.items(), key=lambda x: -x[1]["count"]))
+
+    # Таблица всех позиций
+    table_rows = []
+    for s in stats:
+        dev = s["deviation"]
+        table_rows.append(
+            f'<tr data-sphere-row="{esc(SPHERE_OF.get(s["position"], "Другое"))}">'
+            f'<td>{esc(s["position"])}</td><td>{esc(s["location"])}</td>'
+            f'<td class="num" data-v="{s["median"] or 0}">{money(s["median"])}</td>'
+            f'<td class="num" data-v="{s["p25"] or 0}">{money(s["p25"])} – {money(s["p75"])}</td>'
+            f'<td class="num" data-v="{s["count"]}">{s["count"]}</td>'
+            f'<td>{esc(s["sources"])}</td>'
+            f'<td class="num" data-v="{s["our_min"] or 0}">{money(s["our_min"])} – {money(s["our_max"])}</td>'
+            f'<td class="num" data-v="{dev if dev is not None else -999}">'
+            f'{"" if dev is None else f"{dev * 100:+.1f}%"}</td>'
+            f'<td>{esc(s["status"])}</td></tr>')
+    filters = '<button class="on" data-sphere="">Все</button>' + "".join(
+        f'<button data-sphere="{esc(k)}">{esc(k)}</button>' for k in list(SPHERES) + ["Другое"]
+        if any(SPHERE_OF.get(p, "Другое") == k for p in positions))
+
+    # Данные для «Подбора»
+    vac = defaultdict(list)
+    for v in sorted(used, key=lambda v: -(v["salary_rub"] or 0)):
+        key = f'{v["position"]}|{v["target_location"]}'
+        if len(vac[key]) < 200:
+            vac[key].append({"title": v["title"], "salary": v["salary_rub"], "employer": v["employer"],
+                             "region": v["region"], "source": SOURCE_NAMES.get(v["source"], v["source"]),
+                             "url": v["url"] or ""})
+    data = {
+        "min_sample": min_sample,
+        "rows": [{k: s[k] for k in ("position", "location", "median", "p25", "p75", "count", "by_source",
+                                    "our_min", "our_max", "deviation", "status")} for s in stats],
+        "vacancies": vac,
+    }
+    data_json = json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
+    options = "".join(f'<option value="{esc(p)}">{esc(p)}</option>' for p in positions)
+    statuses = Counter(s["status"] for s in stats)
+
+    page = f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Мониторинг зарплат</title><style>{CSS}</style></head>
+<body><div class="wrap">
+<h1>Мониторинг уровня заработных плат</h1>
+<div class="muted">Дата актуальности: {result['date']:%d.%m.%Y} · источники: {esc(', '.join(result.get('sources', [])))}</div>
+<div class="kpis">
+<div class="kpi"><span class="muted">Должностей</span><b>{len(positions)}</b></div>
+<div class="kpi"><span class="muted">Городов</span><b>{len({s['location'] for s in stats})}</b></div>
+<div class="kpi"><span class="muted">Найдено вакансий</span><b>{_int(len(unique_raw))}</b></div>
+<div class="kpi"><span class="muted">В расчёте</span><b>{_int(len(used))}</b></div>
+<div class="kpi"><span class="muted">Медиана по должностям</span><b>{money(medians[len(medians) // 2] if medians else None)}</b></div>
+<div class="kpi"><span class="muted">Ниже рынка / в вилке / выше</span><b>{statuses.get('ниже рынка', 0)} / {statuses.get('в вилке', 0)} / {statuses.get('выше рынка', 0)}</b></div>
+</div>
+
+<h2>Подбор по профессии</h2>
+<div class="card"><div class="picker">
+<label>Профессия<select id="pos">{options}</select></label>
+<label>Город<select id="loc"></select></label>
+<button class="go" id="go">Показать</button>
+</div><div class="result" id="result"></div></div>
+
+<h2>Рейтинги</h2>
+<div class="cards">
+<div class="card"><h3>💰 Самые высокие зарплаты</h3>{lst(top_pay, money)}</div>
+<div class="card"><h3>📈 Больше всего вакансий</h3>{lst(top_demand, lambda n: _int(n) + ' вакансий')}</div>
+<div class="card"><h3>🌐 Вакансий по сайтам</h3>{lst(sources.most_common(), lambda n: _int(n) + ' в расчёте')}</div>
+</div>
+
+<h2>Сферы</h2>
+<div class="table-wrap"><table><tr><th>Сфера</th><th>Вакансий в расчёте</th><th>Медиана зарплаты</th></tr>{sphere_rows}</table></div>
+
+<h2>Все позиции</h2>
+<div class="filters">{filters}</div>
+<div class="table-wrap"><table class="sortable"><thead><tr><th>Должность</th><th>Город</th><th>Медиана</th>
+<th>25–75 перцентили</th><th>Вакансий</th><th>Источники</th><th>Вилка банка</th><th>Отклонение</th><th>Статус</th></tr></thead>
+<tbody>{''.join(table_rows)}</tbody></table></div>
+<p class="note">Нажмите на заголовок столбца, чтобы отсортировать. Медиана считается, если зарплата указана хотя бы
+в {min_sample} вакансиях. Из расчёта убраны повторы, массовые формальные объявления, объявления о военной службе,
+ошибочные зарплаты и выбросы. Подробности и все вакансии - в Excel-файле.</p>
+</div>
+<script type="application/json" id="data">{data_json}</script>
+<script>{JS}</script></body></html>"""
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
+    return path

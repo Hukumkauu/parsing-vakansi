@@ -133,11 +133,13 @@ def process(raw, targets, dictionary, our_pay, min_sample):
         v["position"], v["match"] = position, method
         used.append(v)
 
-    # Повторы одного объявления в разных городах и на разных сайтах
+    # Повторы одного объявления в разных городах и на разных сайтах (в том числе одна вакансия
+    # на «Работе России» и на SuperJob)
     unique, keys = [], set()
     for v in used:
+        # зарплата сравнивается в рублях: сайты пишут её по-разному («350 000 - 350 000» и «от 350 000»)
         k = (v["position"], v["target_location"], clean(v["employer"]), clean(v["title"]),
-             v["salary_from"], v["salary_to"])
+             round(v["salary_rub"] or 0, -2))
         if v["employer"] and k in keys:
             dropped["повтор"] += 1
             continue
