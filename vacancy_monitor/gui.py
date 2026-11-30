@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .workbook import WorkbookLocked, create_template, read_settings_rows, set_enabled
+from .workbook import create_template, read_settings_rows
 
 PROGRESS = re.compile(r"\[(\d+)/(\d+)\]")
 
@@ -39,6 +39,7 @@ class App:
         self.page = os.path.splitext(file)[0] + ".html"
         self.q = queue.Queue()
         self.busy = False
+        self.selection = None
 
         root.title("Мониторинг уровня заработных плат")
         root.geometry("980x700")
@@ -157,11 +158,7 @@ class App:
         if not positions or not locations:
             messagebox.showwarning("Мониторинг", "Отметьте хотя бы одну должность и один город")
             return
-        try:
-            set_enabled(self.file, positions, locations)
-        except WorkbookLocked as exc:
-            messagebox.showerror("Мониторинг", str(exc))
-            return
+        self.selection = (positions, locations)
         if self.key_var.get().strip() != os.environ.get("SUPERJOB_KEY", ""):
             self.save_key()
         self.busy = True
@@ -176,7 +173,7 @@ class App:
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
         logging.getLogger().addHandler(handler)
         try:
-            code = self.run_monitoring(self.file, self.q.put)
+            code = self.run_monitoring(self.file, self.q.put, self.selection)
         except Exception as exc:  # показать ошибку в окне, а не молча упасть
             self.q.put(f"Ошибка: {exc}")
             code = 1

@@ -307,32 +307,26 @@ def _note(ws, cell, text):
     ws[cell].font = Font(italic=True, color="7F7F7F")
 
 
-def create_template(path):
-    wb = Workbook()
-    wb.remove(wb.active)
-
+def _build_user_sheets(wb, settings_rows, params, pay_rows, dict_rows):
+    """Вкладки, которые заполняет человек: настройки, вилки банка, словарь."""
     ws = wb.create_sheet(SETTINGS)
     _header(ws, 1, ["Должность", "Поисковый запрос", "Локация", "Включено", "В дашборд"],
             [42, 32, 20, 11, 11])
-    row = 2
-    for location in DEFAULT_LOCATIONS:
-        for _sphere, name, query, dash in DEFAULT_POSITIONS:
-            dash = dash if location == DEFAULT_LOCATIONS[0] else "нет"
-            for col, value in enumerate([name, query, location, "да", dash], 1):
-                ws.cell(row=row, column=col, value=value).fill = INPUT_FILL
-            row += 1
+    for r, values in enumerate(settings_rows, 2):
+        for c, value in enumerate(values, 1):
+            ws.cell(row=r, column=c, value=value).fill = INPUT_FILL
     yes_no = DataValidation(type="list", formula1='"да,нет"', allow_blank=True)
     ws.add_data_validation(yes_no)
-    yes_no.add("D2:E500")
+    yes_no.add(f"D2:E{max(500, len(settings_rows) + 200)}")
     for col, title in ((7, "Параметр"), (8, "Значение"), (9, "Подсказка")):
         c = ws.cell(row=1, column=col, value=title)
         c.fill, c.font, c.border = HEADER_FILL, HEADER_FONT, BORDER
     ws.column_dimensions["G"].width = 30
     ws.column_dimensions["H"].width = 26
     ws.column_dimensions["I"].width = 60
-    for i, (title, _key, value, hint) in enumerate(PARAMS, 2):
+    for i, (title, key, _default, hint) in enumerate(PARAMS, 2):
         ws.cell(row=i, column=7, value=title)
-        ws.cell(row=i, column=8, value=value).fill = INPUT_FILL
+        ws.cell(row=i, column=8, value=params.get(key, _default)).fill = INPUT_FILL
         ws.cell(row=i, column=9, value=hint).font = Font(color="7F7F7F")
     _note(ws, "G8", "Жёлтые ячейки можно менять. Одна строка слева - одна должность в одной локации.")
     _note(ws, "G9", "Локация «Россия» - поиск по всей стране. Поисковый запрос можно не заполнять.")
@@ -343,33 +337,71 @@ def create_template(path):
     _header(ws, 1, ["Должность", "Локация", "Вилка мин, ₽", "Вилка макс, ₽", "Дата обновления"],
             [42, 20, 16, 16, 18])
     _note(ws, "G1", "Заполняется вручную. Названия должностей - как в «Настройках мониторинга».")
-    _note(ws, "G2", "Строки ниже - пример, замените цифрами банка.")
-    examples = [("Аналитик данных", "Москва", 150000, 220000),
-                ("Бухгалтер", "Москва", 80000, 110000),
-                ("Операционист", "Москва", 55000, 70000)]
-    for r, values in enumerate(examples, 2):
+    _note(ws, "G2", "Строки примера замените цифрами банка.")
+    for r, values in enumerate(pay_rows, 2):
         for c, value in enumerate(values, 1):
             cell = ws.cell(row=r, column=c, value=value)
             cell.fill = INPUT_FILL
             if c in (3, 4):
                 cell.number_format = MONEY
+            elif c == 5 and value:
+                cell.number_format = "DD.MM.YYYY"
     ws.freeze_panes = "A2"
 
     ws = wb.create_sheet(DICTIONARY)
-    _header(ws, 1, ["Название в вакансиях", "Единая должность", "Добавлено"], [45, 42, 22])
-    for r, (synonym, position) in enumerate(DEFAULT_DICTIONARY, 2):
+    _header(ws, 1, ["Название в вакансиях", "Единая должность", "Добавлено"], [45, 42, 26])
+    for r, (synonym, position, added) in enumerate(dict_rows, 2):
         ws.cell(row=r, column=1, value=synonym).fill = INPUT_FILL
         ws.cell(row=r, column=2, value=position).fill = INPUT_FILL
-        ws.cell(row=r, column=3, value="вручную")
+        ws.cell(row=r, column=3, value=added)
     _note(ws, "E1", "Если название вакансии содержит фразу из столбца A, должность берётся из столбца B.")
     _note(ws, "E2", "«не учитывать» в столбце B - такие вакансии попадут в «Прочее».")
     _note(ws, "E3", "Строки «авто (проверить)» добавила программа. Это подсказки, правилами они не являются.")
     _note(ws, "E4", "Если соответствие верное - замените в столбце C «авто (проверить)» на «проверено».")
     _note(ws, "E5", "Если неверное - исправьте должность в столбце B или напишите «не учитывать», и тоже поставьте «проверено».")
-    ws.auto_filter.ref = "A1:C1"
+    ws.auto_filter.ref = f"A1:C{len(dict_rows) + 1}"
     ws.freeze_panes = "A2"
 
+
+def create_template(path):
+    settings_rows = []
+    for location in DEFAULT_LOCATIONS:
+        for _sphere, name, query, dash in DEFAULT_POSITIONS:
+            settings_rows.append([name, query, location, "да", dash if location == DEFAULT_LOCATIONS[0] else "нет"])
+    pay_rows = [("Аналитик данных", "Москва", 150000, 220000, None),
+                ("Бухгалтер", "Москва", 80000, 110000, None),
+                ("Операционист", "Москва", 55000, 70000, None)]
+    dict_rows = [(synonym, position, "вручную") for synonym, position in DEFAULT_DICTIONARY]
+    wb = Workbook()
+    wb.remove(wb.active)
+    _build_user_sheets(wb, settings_rows, {}, pay_rows, dict_rows)
     save(wb, path)
+
+
+def read_user_sheets(path):
+    """Содержимое вкладок, которые заполняет человек (быстрое чтение без отчётных вкладок)."""
+    wb = load_workbook(path, read_only=True)
+    try:
+        for name in (SETTINGS, OUR_PAY, DICTIONARY):
+            if name not in wb.sheetnames:
+                raise ValueError(f"В файле {path} нет вкладки «{name}». Создайте новый файл командой init")
+        settings_rows, params = [], {}
+        keys = {title.lower(): key for title, key, _d, _h in PARAMS}
+        for row in wb[SETTINGS].iter_rows(min_row=2, max_col=8, values_only=True):
+            row = list(row) + [None] * (8 - len(row))
+            if _text(row[0]):
+                settings_rows.append(row[:5])
+            key = keys.get(_text(row[6]).lower())
+            if key and row[7] not in (None, ""):
+                params[key] = row[7]
+        pay_rows = [list(r)[:5] for r in wb[OUR_PAY].iter_rows(min_row=2, max_col=5, values_only=True)
+                    if r and _text(r[0])]
+        dict_rows = [tuple((list(r) + [None, None, None])[:3])
+                     for r in wb[DICTIONARY].iter_rows(min_row=2, max_col=3, values_only=True)
+                     if r and _text(r[0])]
+    finally:
+        wb.close()
+    return settings_rows, params, pay_rows, dict_rows
 
 
 def save(wb, path):
@@ -405,38 +437,25 @@ def _yes(value, default=True):
 
 
 def read_config(path):
-    wb = load_workbook(path)
-    for name in (SETTINGS, OUR_PAY, DICTIONARY):
-        if name not in wb.sheetnames:
-            raise ValueError(f"В файле {path} нет вкладки «{name}». Создайте новый файл командой init")
-
-    ws = wb[SETTINGS]
-    targets = []
-    for row in ws.iter_rows(min_row=2, max_col=5, values_only=True):
-        name, query, location, enabled, dash = row
-        if not _text(name):
-            continue
-        if not _yes(enabled):
-            continue
-        targets.append({
+    settings_rows, raw_params, pay_rows, dict_rows = read_user_sheets(path)
+    all_targets = []
+    for name, query, location, enabled, dash in settings_rows:
+        all_targets.append({
             "position": _text(name),
             "query": _text(query) or _text(name),
             "location": _text(location) or "Россия",
             "dashboard": _yes(dash, default=False),
+            "enabled": _yes(enabled),
         })
+    targets = [t for t in all_targets if t["enabled"]]
     params = {key: default for _title, key, default, _hint in PARAMS}
-    titles = {title.lower(): key for title, key, _d, _h in PARAMS}
-    for title, value in ws.iter_rows(min_row=2, min_col=7, max_col=8, values_only=True):
-        key = titles.get(_text(title).lower())
-        if key and value not in (None, ""):
-            params[key] = value
+    params.update(raw_params)
     params["sources"] = [s.strip().lower() for s in str(params["sources"]).split(",") if s.strip()]
     for key in ("limit", "min_sample"):
         params[key] = int(_number(params[key]) or 0) or dict((k, d) for _t, k, d, _h in PARAMS)[key]
 
     our_pay = {}
-    for row in wb[OUR_PAY].iter_rows(min_row=2, max_col=5, values_only=True):
-        name, location, low, high, updated = row
+    for name, location, low, high, updated in pay_rows:
         if _text(name):
             our_pay[(_text(name).lower(), (_text(location) or "Россия").lower())] = {
                 "min": _number(low), "max": _number(high), "updated": updated,
@@ -444,33 +463,17 @@ def read_config(path):
 
     # Непроверенные строки «авто» - только подсказки, правилами не являются
     dictionary = []
-    for row in wb[DICTIONARY].iter_rows(min_row=2, max_col=3, values_only=True):
+    for row in dict_rows:
         if _text(row[0]) and _text(row[1]) and not _text(row[2]).lower().startswith("авто"):
             dictionary.append((_text(row[0]), _text(row[1])))
 
-    return {"targets": targets, "params": params, "our_pay": our_pay, "dictionary": dictionary}
+    return {"targets": targets, "all_targets": all_targets, "params": params, "our_pay": our_pay,
+            "dictionary": dictionary}
 
 
 def read_settings_rows(path):
     """Строки «Настроек мониторинга»: (должность, локация, включено)."""
-    wb = load_workbook(path, read_only=True)
-    rows = []
-    for name, _query, location, enabled, _dash in wb[SETTINGS].iter_rows(min_row=2, max_col=5, values_only=True):
-        if _text(name):
-            rows.append((_text(name), _text(location) or "Россия", _yes(enabled)))
-    wb.close()
-    return rows
-
-
-def set_enabled(path, positions, locations):
-    """Включает строки настроек с выбранными должностями и городами, остальные выключает."""
-    wb = load_workbook(path)
-    ws = wb[SETTINGS]
-    for row in range(2, ws.max_row + 1):
-        name, location = _text(ws.cell(row, 1).value), _text(ws.cell(row, 3).value) or "Россия"
-        if name:
-            ws.cell(row, 4).value = "да" if name in positions and location in locations else "нет"
-    save(wb, path)
+    return [(_text(r[0]), _text(r[2]) or "Россия", _yes(r[3])) for r in read_user_sheets(path)[0]]
 
 
 def compare(median, pay):
@@ -494,6 +497,7 @@ LINK_FONT = Font(color="0563C1", underline="single")
 
 def _table(ws, titles, rows, widths, money_cols=(), percent_cols=(), date_cols=(), link_cols=()):
     _header(ws, 1, titles, widths)
+    big = len(rows) > 5000  # в больших таблицах без рамок у каждой ячейки: так файл пишется в разы быстрее
     for r, values in enumerate(rows, 2):
         for c, value in enumerate(values, 1):
             if c in link_cols and isinstance(value, tuple):
@@ -504,10 +508,12 @@ def _table(ws, titles, rows, widths, money_cols=(), percent_cols=(), date_cols=(
                     cell.font = LINK_FONT
                 elif target:
                     cell.hyperlink, cell.font = target, LINK_FONT
-                cell.border = BORDER
+                if not big:
+                    cell.border = BORDER
                 continue
             cell = ws.cell(row=r, column=c, value=value)
-            cell.border = BORDER
+            if not big:
+                cell.border = BORDER
             if c in money_cols:
                 cell.number_format = MONEY
             elif c in percent_cols:
@@ -519,11 +525,24 @@ def _table(ws, titles, rows, widths, money_cols=(), percent_cols=(), date_cols=(
     ws.freeze_panes = "A2"
 
 
-def write_report(path, result, history, new_synonyms):
-    wb = load_workbook(path)
-    for name in OUTPUT_SHEETS:
-        if name in wb.sheetnames:
-            del wb[name]
+def write_report(path, result, history, new_synonyms, enabled=None):
+    """Собирает файл заново: вкладки человека переносятся из старого файла, отчётные создаются.
+    enabled - (должности, города), выбранные в окне программы: сохраняются в «Включено»."""
+    settings_rows, params, pay_rows, dict_rows = read_user_sheets(path)
+    if enabled:
+        positions, locations = enabled
+        for row in settings_rows:
+            location = _text(row[2]) or "Россия"
+            row[3] = "да" if _text(row[0]) in positions and location in locations else "нет"
+    if new_synonyms:
+        existing = {_text(r[0]).lower() for r in dict_rows}
+        for title, position in new_synonyms:
+            if title.lower() not in existing:
+                dict_rows.append((title, position, f"авто (проверить) {result['date']:%d.%m.%Y}"))
+                existing.add(title.lower())
+    wb = Workbook()
+    wb.remove(wb.active)
+    _build_user_sheets(wb, settings_rows, params, pay_rows, dict_rows)
 
     # «Вакансии» - всё, что вошло в расчёт, сгруппировано как в отчёте
     order = {(st["position"], st["location"]): i for i, st in enumerate(result["stats"])}
@@ -576,19 +595,6 @@ def write_report(path, result, history, new_synonyms):
 
     _write_summary(wb.create_sheet(SUMMARY), result)
     _write_dashboard(wb.create_sheet(DASHBOARD), result, history)
-
-    if new_synonyms:
-        ws = wb[DICTIONARY]
-        existing = {_text(c.value).lower() for c in ws["A"] if c.value}
-        row = ws.max_row + 1
-        for title, position in new_synonyms:
-            if title.lower() in existing:
-                continue
-            ws.cell(row=row, column=1, value=title).fill = INPUT_FILL
-            ws.cell(row=row, column=2, value=position).fill = INPUT_FILL
-            ws.cell(row=row, column=3, value=f"авто (проверить) {result['date']:%d.%m.%Y}")
-            existing.add(title.lower())
-            row += 1
 
     save(wb, path)
 

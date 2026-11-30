@@ -45,6 +45,9 @@ def cmd_run(args):
         return 1
     config = read_config(args.file)
     targets, params = config["targets"], config["params"]
+    only = getattr(args, "only", None)  # выбор должностей и городов в окне программы
+    if only:
+        targets = [t for t in config["all_targets"] if t["position"] in only[0] and t["location"] in only[1]]
     if not targets:
         print("В «Настройках мониторинга» нет ни одной включённой должности")
         return 1
@@ -73,7 +76,7 @@ def cmd_run(args):
         h["date"] = datetime.date.fromisoformat(h["date"])
 
     try:
-        write_report(args.file, result, history, result["new_synonyms"])
+        write_report(args.file, result, history, result["new_synonyms"], enabled=only)
     except WorkbookLocked as exc:
         print(exc)
         return 1
@@ -146,9 +149,10 @@ class _LineWriter:
         pass
 
 
-def run_for_gui(file, emit):
-    """Запуск сбора из окна: всё, что печатается, уходит в журнал окна."""
-    args = argparse.Namespace(file=file, db="data/history.db", force=False, open=False)
+def run_for_gui(file, emit, enabled=None):
+    """Запуск сбора из окна: всё, что печатается, уходит в журнал окна.
+    enabled - (должности, города), отмеченные галочками."""
+    args = argparse.Namespace(file=file, db="data/history.db", force=False, open=False, only=enabled)
     with contextlib.redirect_stdout(_LineWriter(emit)):
         return cmd_run(args)
 
