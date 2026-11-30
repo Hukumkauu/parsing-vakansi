@@ -58,7 +58,7 @@ h1{font-size:28px;margin:0 0 4px}h2{font-size:21px;margin:36px 0 12px}h3{margin:
 .muted{color:var(--muted)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:20px}
 .kpi,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.kpi b{display:block;font-size:24px}
+.kpi b{display:block;font-size:24px}.small{font-size:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 ol.list{margin:4px 0;padding-left:22px}
 .table-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
@@ -262,7 +262,7 @@ def build(result, path, min_sample, public=False):
 <div class="kpis">
 <div class="kpi"><span class="muted">Должностей</span><b>{len(positions)}</b></div>
 <div class="kpi"><span class="muted">Городов</span><b>{len({s['location'] for s in stats})}</b></div>
-<div class="kpi"><span class="muted">Найдено вакансий</span><b>{_int(len(unique_raw))}</b></div>
+<div class="kpi"><span class="muted">Уникальных вакансий</span><b>{_int(len(unique_raw))}</b><span class="muted small">по всем запросам: {_int(len(raw))}</span></div>
 <div class="kpi"><span class="muted">В расчёте</span><b>{_int(len(used))}</b></div>
 <div class="kpi"><span class="muted">Медиана по должностям</span><b>{money(medians[len(medians) // 2] if medians else None)}</b></div>
 {"" if public else f"<div class='kpi'><span class='muted'>Ниже рынка / в вилке / выше</span><b>{statuses.get('ниже рынка', 0)} / {statuses.get('в вилке', 0)} / {statuses.get('выше рынка', 0)}</b></div>"}
