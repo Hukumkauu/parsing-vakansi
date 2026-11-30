@@ -10,21 +10,11 @@ import os
 from collections import Counter, defaultdict
 from statistics import median
 
+from .workbook import SPHERE_OF  # сферы берутся из каталога должностей по умолчанию
+
 SOURCE_NAMES = {"hh": "HeadHunter", "trudvsem": "Работа России", "superjob": "SuperJob"}
 
-SPHERES = {
-    "IT": ["Python-разработчик", "Java-разработчик", "Frontend-разработчик", "1С-программист", "DevOps-инженер",
-           "Аналитик данных", "Data Scientist", "Системный аналитик", "Бизнес-аналитик", "Тестировщик",
-           "Системный администратор", "Специалист технической поддержки",
-           "Специалист по информационной безопасности", "Менеджер проектов", "Продакт-менеджер",
-           "UX/UI-дизайнер"],
-    "Финансы и банк": ["Бухгалтер", "Экономист", "Финансовый аналитик", "Риск-менеджер",
-                       "Специалист по комплаенсу", "Андеррайтер", "Кредитный специалист",
-                       "Специалист по взысканию", "Аудитор", "Операционист", "Клиентский менеджер",
-                       "Менеджер по продажам", "Оператор контакт-центра"],
-    "Общие функции": ["Юрист", "HR-менеджер", "Рекрутер", "Маркетолог"],
-}
-SPHERE_OF = {p: sphere for sphere, items in SPHERES.items() for p in items}
+SPHERES = list(dict.fromkeys(SPHERE_OF.values()))
 
 
 def esc(value):
@@ -231,7 +221,7 @@ def build(result, path, min_sample, public=False):
                f'<td>{esc(s["status"])}</td>')
             + '</tr>')
     filters = '<button class="on" data-sphere="">Все</button>' + "".join(
-        f'<button data-sphere="{esc(k)}">{esc(k)}</button>' for k in list(SPHERES) + ["Другое"]
+        f'<button data-sphere="{esc(k)}">{esc(k)}</button>' for k in SPHERES + ["Другое"]
         if any(SPHERE_OF.get(p, "Другое") == k for p in positions))
 
     # Данные для «Подбора»
