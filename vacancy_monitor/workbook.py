@@ -352,6 +352,28 @@ def read_config(path):
     return {"targets": targets, "params": params, "our_pay": our_pay, "dictionary": dictionary}
 
 
+def read_settings_rows(path):
+    """Строки «Настроек мониторинга»: (должность, локация, включено)."""
+    wb = load_workbook(path, read_only=True)
+    rows = []
+    for name, _query, location, enabled, _dash in wb[SETTINGS].iter_rows(min_row=2, max_col=5, values_only=True):
+        if _text(name):
+            rows.append((_text(name), _text(location) or "Россия", _yes(enabled)))
+    wb.close()
+    return rows
+
+
+def set_enabled(path, positions, locations):
+    """Включает строки настроек с выбранными должностями и городами, остальные выключает."""
+    wb = load_workbook(path)
+    ws = wb[SETTINGS]
+    for row in range(2, ws.max_row + 1):
+        name, location = _text(ws.cell(row, 1).value), _text(ws.cell(row, 3).value) or "Россия"
+        if name:
+            ws.cell(row, 4).value = "да" if name in positions and location in locations else "нет"
+    save(wb, path)
+
+
 def compare(median, pay):
     """Сравнение медианы рынка с вилкой банка: (отклонение, статус)."""
     if not median or not pay or not (pay.get("min") or pay.get("max")):

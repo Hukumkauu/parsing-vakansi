@@ -5,9 +5,10 @@
     python main.py run --open        то же и открыть файл
     python main.py schedule          запускать мониторинг автоматически (Windows)
     python main.py unschedule        отключить автоматический запуск
-    python main.py                   всё сразу: создать файл, если его нет, собрать данные, открыть отчёт
+    python main.py                   окно программы: выбор должностей и городов, запуск сбора
 """
 import argparse
+import contextlib
 import datetime
 import logging
 import os
@@ -86,6 +87,9 @@ def cmd_run(args):
     if result["new_synonyms"]:
         print(f"В словарь добавлено новых названий для проверки: {len(result['new_synonyms'])}")
     page = html_report.build(result, os.path.splitext(args.file)[0] + ".html", params["min_sample"])
+    if getattr(args, "site", None):  # версия для открытого сайта, без вилок банка
+        site = html_report.build(result, os.path.join(args.site, "index.html"), params["min_sample"], public=True)
+        print(f"Страница для сайта (без вилок банка): {os.path.abspath(site)}")
     print(f"\nОтчёт обновлён: {os.path.abspath(args.file)}")
     print(f"Страница с подбором по профессии: {os.path.abspath(page)}")
     if args.open and sys.platform == "win32":
@@ -121,6 +125,30 @@ def cmd_unschedule(args):
     res = subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK_NAME], capture_output=True, text=True)
     print("Автоматический запуск отключён" if res.returncode == 0 else (res.stdout or res.stderr))
     return res.returncode
+
+
+class _LineWriter:
+    """Передаёт строки, которые печатает программа, в окно."""
+
+    def __init__(self, emit):
+        self.emit, self.buf = emit, ""
+
+    def write(self, text):
+        self.buf += text
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            if line.strip():
+                self.emit(line)
+
+    def flush(self):
+        pass
+
+
+def run_for_gui(file, emit):
+    """Запуск сбора из окна: всё, что печатается, уходит в журнал окна."""
+    args = argparse.Namespace(file=file, db="data/history.db", force=False, open=False)
+    with contextlib.redirect_stdout(_LineWriter(emit)):
+        return cmd_run(args)
 
 
 def ask_superjob_key():
@@ -160,6 +188,12 @@ def interactive():
 
 
 def main():
+    # Программа с окном (без консоли): вывод пишется в журнал рядом с программой
+    if sys.stdout is None or sys.stderr is None:
+        os.makedirs(os.path.join(APP_DIR, "data"), exist_ok=True)
+        log_file = open(os.path.join(APP_DIR, "data", "monitoring.log"), "a", encoding="utf-8")  # noqa: SIM115
+        sys.stdout = sys.stdout or log_file
+        sys.stderr = sys.stderr or log_file
     # Русские буквы не должны ломать вывод в файл или в Планировщике Windows
     for stream in (sys.stdout, sys.stderr):
         if stream and hasattr(stream, "reconfigure"):
@@ -173,6 +207,7 @@ def main():
     p.add_argument("--force", action="store_true", help="перезаписать существующий файл")
     p = sub.add_parser("run", help="собрать данные и обновить отчёт")
     p.add_argument("--open", action="store_true", help="открыть файл после обновления")
+    p.add_argument("--site", help="папка для страницы открытого сайта (без вилок банка)")
     p = sub.add_parser("schedule", help="автоматический запуск по расписанию (Windows)")
     p.add_argument("--time", default="09:00", help="время запуска, по умолчанию 09:00")
     sub.add_parser("unschedule", help="отключить автоматический запуск")
@@ -186,7 +221,12 @@ def main():
     if FROZEN:
         os.chdir(APP_DIR)  # файлы отчёта и истории лежат рядом с .exe
     if len(sys.argv) == 1:
-        return interactive()
+        try:
+            from vacancy_monitor.gui import run_gui
+        except ImportError:  # нет поддержки окон - работаем в консоли
+            return interactive()
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+        return run_gui(DEFAULT_FILE, run_for_gui)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     handlers = {"init": cmd_init, "run": cmd_run, "schedule": cmd_schedule, "unschedule": cmd_unschedule}

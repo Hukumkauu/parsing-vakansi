@@ -25,10 +25,12 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Сборка
-        run: pyinstaller --onefile --console --name monitoring-zp main.py
+        run: pyinstaller --onefile --windowed --name monitoring-zp main.py
 
       - name: Проверка запуска
-        run: dist\monitoring-zp.exe --help
+        run: |
+          Start-Process -Wait -FilePath dist\monitoring-zp.exe -ArgumentList 'init', '--file', 'check.xlsx'
+          if (!(Test-Path dist\check.xlsx)) { Get-Content dist\data\monitoring.log -ErrorAction SilentlyContinue; exit 1 }
 
       - name: Публикация в Releases
         shell: bash
@@ -39,4 +41,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Мониторинг зарплат, сборка ${GITHUB_RUN_NUMBER}" \
             --latest \
-            --notes "Скачайте monitoring-zp.exe, положите в отдельную папку и запустите двойным щелчком. Python не нужен. Рядом с программой появится файл «Мониторинг зарплат.xlsx» с отчётом."
+            --notes "Скачайте monitoring-zp.exe, положите в отдельную папку и запустите двойным щелчком. Откроется окно программы: отметьте должности и города и нажмите «Собрать данные». Python не нужен. Рядом с программой появятся «Мониторинг зарплат.xlsx» и страница «Мониторинг зарплат.html»."

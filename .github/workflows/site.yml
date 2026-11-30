@@ -1,0 +1,52 @@
+name: Сайт
+
+# Раз в неделю (понедельник, 06:17 по Москве) собирает данные и публикует
+# страницу с подбором по профессии на GitHub Pages. Вилки банка на сайт не попадают.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установка библиотек
+        run: pip install -r requirements.txt
+
+      - name: Сбор данных
+        env:
+          SUPERJOB_KEY: ${{ secrets.SUPERJOB_KEY }}
+        run: |
+          python main.py init --file site.xlsx
+          python main.py run --file site.xlsx --site _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

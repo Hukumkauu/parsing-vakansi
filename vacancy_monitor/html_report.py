@@ -119,7 +119,7 @@ function show() {
     if (r.our_min && r.our_max) { const o = el('div', 'ours'); o.style.left = pct(r.our_min); o.style.width = `calc(${pct(r.our_max)} - ${pct(r.our_min)})`; range.appendChild(o); }
     const m = el('div', 'med'); m.style.left = pct(r.median); range.appendChild(m);
     card.appendChild(range);
-    card.appendChild(el('div', 'note', 'Синяя полоса: от 25 до 75 перцентиля; чёрная черта: медиана; зелёная рамка: вилка банка'));
+    card.appendChild(el('div', 'note', 'Синяя полоса: от 25 до 75 перцентиля; чёрная черта: медиана' + (r.our_min ? '; зелёная рамка: вилка банка' : '')));
   } else {
     card.appendChild(el('p', '', 'Вакансий с зарплатой меньше ' + DATA.min_sample + ' - медиана не считается, чтобы не вводить в заблуждение.'));
   }
@@ -128,7 +128,7 @@ function show() {
     const q = el('p'); q.appendChild(document.createTextNode('Вилка банка: ' + fmt(r.our_min) + ' – ' + fmt(r.our_max) + ' '));
     const cls = {'ниже рынка': 'st-low', 'в вилке': 'st-ok', 'выше рынка': 'st-high'}[r.status] || 'st-none';
     q.appendChild(el('span', 'status ' + cls, r.status));
-    if (r.deviation !== null) q.appendChild(document.createTextNode(' отклонение от медианы: ' + (r.deviation > 0 ? '+' : '') + (r.deviation * 100).toFixed(1) + '%'));
+    if (r.deviation !== null && r.deviation !== undefined) q.appendChild(document.createTextNode(' отклонение от медианы: ' + (r.deviation > 0 ? '+' : '') + (r.deviation * 100).toFixed(1) + '%'));
     card.appendChild(q);
   }
   out.appendChild(card);
@@ -180,7 +180,8 @@ document.querySelectorAll('.filters button').forEach(function (btn) {
 """
 
 
-def build(result, path, min_sample):
+def build(result, path, min_sample, public=False):
+    """public=True - версия для открытого сайта: без вилок зарплат банка."""
     stats, used, raw = result["stats"], result["used"], result.get("raw", [])
     positions = list(dict.fromkeys(s["position"] for s in stats))
     unique_raw = {(v["source"], v["external_id"]) for v in raw}
@@ -223,10 +224,12 @@ def build(result, path, min_sample):
             f'<td class="num" data-v="{s["p25"] or 0}">{money(s["p25"])} – {money(s["p75"])}</td>'
             f'<td class="num" data-v="{s["count"]}">{s["count"]}</td>'
             f'<td>{esc(s["sources"])}</td>'
-            f'<td class="num" data-v="{s["our_min"] or 0}">{money(s["our_min"])} – {money(s["our_max"])}</td>'
-            f'<td class="num" data-v="{dev if dev is not None else -999}">'
-            f'{"" if dev is None else f"{dev * 100:+.1f}%"}</td>'
-            f'<td>{esc(s["status"])}</td></tr>')
+            + ("" if public else
+               f'<td class="num" data-v="{s["our_min"] or 0}">{money(s["our_min"])} – {money(s["our_max"])}</td>'
+               f'<td class="num" data-v="{dev if dev is not None else -999}">'
+               f'{"" if dev is None else f"{dev * 100:+.1f}%"}</td>'
+               f'<td>{esc(s["status"])}</td>')
+            + '</tr>')
     filters = '<button class="on" data-sphere="">Все</button>' + "".join(
         f'<button data-sphere="{esc(k)}">{esc(k)}</button>' for k in list(SPHERES) + ["Другое"]
         if any(SPHERE_OF.get(p, "Другое") == k for p in positions))
@@ -241,8 +244,8 @@ def build(result, path, min_sample):
                              "url": v["url"] or ""})
     data = {
         "min_sample": min_sample,
-        "rows": [{k: s[k] for k in ("position", "location", "median", "p25", "p75", "count", "by_source",
-                                    "our_min", "our_max", "deviation", "status")} for s in stats],
+        "rows": [{k: s[k] for k in ("position", "location", "median", "p25", "p75", "count", "by_source")
+                  + (() if public else ("our_min", "our_max", "deviation", "status"))} for s in stats],
         "vacancies": vac,
     }
     data_json = json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
@@ -262,7 +265,7 @@ def build(result, path, min_sample):
 <div class="kpi"><span class="muted">Найдено вакансий</span><b>{_int(len(unique_raw))}</b></div>
 <div class="kpi"><span class="muted">В расчёте</span><b>{_int(len(used))}</b></div>
 <div class="kpi"><span class="muted">Медиана по должностям</span><b>{money(medians[len(medians) // 2] if medians else None)}</b></div>
-<div class="kpi"><span class="muted">Ниже рынка / в вилке / выше</span><b>{statuses.get('ниже рынка', 0)} / {statuses.get('в вилке', 0)} / {statuses.get('выше рынка', 0)}</b></div>
+{"" if public else f"<div class='kpi'><span class='muted'>Ниже рынка / в вилке / выше</span><b>{statuses.get('ниже рынка', 0)} / {statuses.get('в вилке', 0)} / {statuses.get('выше рынка', 0)}</b></div>"}
 </div>
 
 <h2>Подбор по профессии</h2>
@@ -285,7 +288,7 @@ def build(result, path, min_sample):
 <h2>Все позиции</h2>
 <div class="filters">{filters}</div>
 <div class="table-wrap"><table class="sortable"><thead><tr><th>Должность</th><th>Город</th><th>Медиана</th>
-<th>25–75 перцентили</th><th>Вакансий</th><th>Источники</th><th>Вилка банка</th><th>Отклонение</th><th>Статус</th></tr></thead>
+<th>25–75 перцентили</th><th>Вакансий</th><th>Источники</th>{"" if public else "<th>Вилка банка</th><th>Отклонение</th><th>Статус</th>"}</tr></thead>
 <tbody>{''.join(table_rows)}</tbody></table></div>
 <p class="note">Нажмите на заголовок столбца, чтобы отсортировать. Медиана считается, если зарплата указана хотя бы
 в {min_sample} вакансиях. Из расчёта убраны повторы, массовые формальные объявления, объявления о военной службе,
