@@ -16,7 +16,8 @@ from .workbook import compare
 
 log = logging.getLogger(__name__)
 
-SOURCE_TITLES = {"hh": "HeadHunter", "trudvsem": "Работа России", "superjob": "SuperJob"}
+SOURCE_TITLES = {"hh": "HeadHunter", "trudvsem": "Работа России", "superjob": "SuperJob",
+                 "trudvsem_full": "Работа России (полная выгрузка)"}
 
 # Явные ошибки в зарплатах
 SALARY_MIN, SALARY_MAX = 10_000, 2_000_000
@@ -52,13 +53,41 @@ def location_matches(location, region):
     return any(k in reg for k in keys)
 
 
-def collect(targets, sources, limit):
+def collect(targets, sources, limit, dictionary=()):
     """Шаг 1. Сбор вакансий по каждой должности и локации со всех сайтов."""
     rates = dict(FALLBACK_RATES)
     for src in sources:
         if isinstance(src, HHSource):
             rates.update(src.currency_rates())
     raw, worked = [], set()
+
+    # Полные выгрузки (без поиска по запросам): берутся вакансии отслеживаемых должностей и городов
+    tracked = {(t["position"], t["location"]) for t in targets}
+    bulk = [src for src in sources if getattr(src, "bulk", False)]
+    if bulk:
+        normalizer = Normalizer([t["position"] for t in targets], dictionary)
+
+        def match(title):
+            return normalizer.normalize(title)[0]
+
+        for src in bulk:
+            try:
+                found = src.fetch_all(sorted({t["location"] for t in targets}), match)
+            except Exception as exc:  # выгрузка недоступна - продолжаем с остальными источниками
+                log.error("%s: %s", src.title, exc)
+                continue
+            for vac, city in found:
+                if (vac.profession, city) not in tracked:
+                    continue
+                d = asdict(vac)
+                d["salary_rub"] = vac.salary_rub(rates)
+                d["target_position"] = vac.profession
+                d["target_location"] = city
+                raw.append(d)
+            if found:
+                worked.add(src.name)
+    sources = [src for src in sources if not getattr(src, "bulk", False)]
+
     jobs = []
     for target in targets:
         queries = [q.strip() for q in target["query"].split(";") if q.strip()] or [target["position"]]
@@ -76,7 +105,7 @@ def collect(targets, sources, limit):
         return target, src, items
 
     # Несколько запросов идут одновременно (не больше max_parallel к одному сайту)
-    workers = sum(src.max_parallel for src in sources)
+    workers = max(1, sum(src.max_parallel for src in sources))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for done, (target, src, items) in enumerate(pool.map(fetch, jobs), 1):
             for v in items:
@@ -89,7 +118,7 @@ def collect(targets, sources, limit):
                 worked.add(src.name)
             log.info("[%d/%d] %s, %s, %s: собрано %d", done, len(jobs), target["position"],
                      target["location"], src.title, len(items))
-    return raw, [s.name for s in sources if s.name in worked]
+    return raw, sorted(worked)
 
 
 def process(raw, targets, dictionary, our_pay, min_sample):

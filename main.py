@@ -61,7 +61,7 @@ def cmd_run(args):
         return 1
 
     print(f"Должностей и локаций: {len(targets)}, источники: {', '.join(s.title for s in sources)}")
-    raw, worked = pipeline.collect(targets, sources, params["limit"])
+    raw, worked = pipeline.collect(targets, sources, params["limit"], config["dictionary"])
     result = pipeline.process(raw, targets, config["dictionary"], config["our_pay"], params["min_sample"])
     result["sources"] = [pipeline.SOURCE_TITLES.get(s, s) for s in worked]
     result["raw"] = raw  # для вкладки «Сводка»: сколько собрано с каждого сайта
@@ -80,7 +80,9 @@ def cmd_run(args):
 
     d = result["dropped_detail"]
     print(f"\nСобрано вакансий: {len(raw)}")
-    print(f"В расчёте: {len(result['used'])}, в «Прочее»: {len(result['other'])}")
+    unique_used = len({(v["source"], v["external_id"]) for v in result["used"]})
+    print(f"В расчёте: {unique_used} уникальных вакансий (с учётом строк по городам и «Россия»: "
+          f"{len(result['used'])}), в «Прочее»: {len(result['other'])}")
     print(f"Отсеяно: повторы {d['повтор']}, массовые объявления {d['массовые объявления']}, "
           f"военная служба {d['военная служба']}, "
           f"ошибки в зарплате {d['ошибка в зарплате']}, выбросы {d['выброс']}, без зарплаты {d['без зарплаты']}")

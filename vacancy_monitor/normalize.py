@@ -127,9 +127,25 @@ class Normalizer:
             if position.strip().lower() not in SKIP_MARKS:
                 self.candidates.append((stems(phrase), position))
         self.new_synonyms = {}  # очищенное название -> (название, должность)
+        # Индекс по первым буквам слов: название сравнивается только с подходящими вариантами.
+        # Это ускоряет разбор сотен тысяч вакансий из полной выгрузки.
+        self.index = {}
+        for i, (cand_stems, _position) in enumerate(self.candidates):
+            for word in cand_stems:
+                self.index.setdefault(word[:4], set()).add(i)
+        self.cache = {}
 
     def normalize(self, title: str):
         """Возвращает (должность или None, способ, оценка 0..1)."""
+        key = clean(title)
+        if key in self.cache:
+            return self.cache[key]
+        result = self._normalize(title)
+        if len(self.cache) < 200_000:
+            self.cache[key] = result
+        return result
+
+    def _normalize(self, title: str):
         text = f" {clean(title)} "
         for phrase, position in self.phrases:
             if phrase and f" {phrase} " in text:
@@ -145,7 +161,11 @@ class Normalizer:
             role_change = (TEACHING, TEACHING_REASON)
         elif _has(title_stems, SALES):
             role_change = (SALES, SALES_REASON)
-        for cand_stems, position in self.candidates:
+        nearby = set()
+        for word in title_stems:
+            nearby |= self.index.get(word[:4], set())
+        for i in sorted(nearby):
+            cand_stems, position = self.candidates[i]
             if role_change and not _has(cand_stems, role_change[0]):
                 continue
             score = coverage(title_stems, cand_stems)

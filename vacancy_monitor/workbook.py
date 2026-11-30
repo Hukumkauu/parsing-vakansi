@@ -44,8 +44,9 @@ PERCENT = '+0.0%;-0.0%;0.0%'
 
 # Параметры сбора: название в Excel -> (ключ, значение по умолчанию, подсказка)
 PARAMS = [
-    ("Источники", "sources", "trudvsem, superjob, hh",
-     "через запятую: trudvsem - «Работа России», superjob - SuperJob, hh - HeadHunter"),
+    ("Источники", "sources", "trudvsem_full, superjob, hh",
+     "через запятую: trudvsem_full - «Работа России», полная выгрузка всех вакансий страны (быстро, "
+     "без ограничений); trudvsem - «Работа России», поиск по запросам; superjob - SuperJob; hh - HeadHunter"),
     ("Вакансий с каждого сайта", "limit", 200,
      "на один поисковый запрос в одной локации; SuperJob отдаёт не больше 500"),
     ("Минимум вакансий для расчёта", "min_sample", 5, "если меньше - показатели не считаются"),
@@ -154,7 +155,9 @@ DEFAULT_POSITIONS = [
     ("Сфера услуг", "Охранник", "охранник", "нет"),
 ]
 SPHERE_OF = {name: sphere for sphere, name, _query, _dash in DEFAULT_POSITIONS}
-DEFAULT_LOCATIONS = ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань"]
+DEFAULT_LOCATIONS = ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Нижний Новгород",
+                     "Красноярск", "Челябинск", "Самара", "Уфа", "Ростов-на-Дону", "Краснодар", "Омск",
+                     "Воронеж", "Пермь", "Волгоград", "Россия"]
 
 DEFAULT_DICTIONARY = [
     # IT
@@ -597,7 +600,8 @@ def _write_dashboard(ws, result, history):
     ws["A1"] = "Мониторинг уровня заработных плат"
     ws["A1"].font = Font(bold=True, size=16)
     ws["A2"] = (f"Дата актуальности: {result['date']:%d.%m.%Y} · источники: {', '.join(result['sources'])}"
-                f" · вакансий в расчёте: {len(result['used'])} · отсеяно ошибок и дублей: {result['dropped']}")
+                f" · вакансий в расчёте: {len({(v['source'], v['external_id']) for v in result['used']})}"
+                f" · отсеяно ошибок и дублей: {result['dropped']}")
     ws["A2"].font = Font(color="7F7F7F")
 
     stats = result["stats"]
@@ -667,8 +671,9 @@ def _write_summary(ws, result):
     raw = result.get("raw", [])
     collected = Counter(v["source"] for v in raw)
     unique = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in raw})
-    used = Counter(v["source"] for v in result["used"])
-    other = Counter(v["source"] for v in result["other"])
+    # одна вакансия может входить в несколько строк (например, «Москва» и «Россия») - считаем один раз
+    used = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in result["used"]})
+    other = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in result["other"]})
     with_salary = Counter(src for src, _id in {(v["source"], v["external_id"]) for v in raw
                                                if v.get("salary_rub")})
 

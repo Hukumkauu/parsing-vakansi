@@ -1,11 +1,13 @@
 from .hh import HHSource
 from .superjob import SuperJobSource
 from .trudvsem import TrudvsemSource
+from .trudvsem_full import TrudvsemFullSource
 
 SOURCES = {
     "hh": HHSource,
     "trudvsem": TrudvsemSource,
     "superjob": SuperJobSource,
+    "trudvsem_full": TrudvsemFullSource,
 }
 
 
