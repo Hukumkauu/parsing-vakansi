@@ -55,6 +55,21 @@ SKIP_MARKS = {"-", "не учитывать", "исключить"}
 SKIPPED = "исключено словарём"
 
 STRONG = "словарь"
+BY_TEXT = "по требованиям"
+
+# Общие названия, по которым язык программирования не понять
+GENERIC_IT = re.compile(r"^(?:(?:ведущий|старший|младший|главный)\s+)?(?:инженер\s+)?(?:программист|разработчик|developer|"
+                        r"инженер\s+программист|программист\s+разработчик|разработчик\s+по|software\s+engineer)"
+                        r"(?:\s+\d+\s+категории)?$")
+# Язык программирования в требованиях -> должность
+LANGUAGES = [
+    ("Python-разработчик", re.compile(r"\bpython\b", re.IGNORECASE)),
+    ("Java-разработчик", re.compile(r"\bjava\b(?!\s*script)", re.IGNORECASE)),
+    ("1С-программист", re.compile(r"\b1\s?[сc]\b(?!\s*категор)", re.IGNORECASE)),
+    ("Frontend-разработчик", re.compile(r"\b(?:javascript|typescript|react|vue|angular|frontend)\b", re.IGNORECASE)),
+    ("Веб-разработчик", re.compile(r"\b(?:php|laravel|wordpress|bitrix|битрикс)\b", re.IGNORECASE)),
+    ("Мобильный разработчик", re.compile(r"\b(?:android|ios|kotlin|swift|flutter)\b", re.IGNORECASE)),
+]
 EXACT = "точное"
 AUTO = "авто"
 
@@ -135,15 +150,27 @@ class Normalizer:
                 self.index.setdefault(word[:4], set()).add(i)
         self.cache = {}
 
-    def normalize(self, title: str):
-        """Возвращает (должность или None, способ, оценка 0..1)."""
+    def normalize(self, title: str, text: str = ""):
+        """Возвращает (должность или None, способ, оценка 0..1).
+        text - требования из вакансии: по ним уточняется общее название вроде «Программист»."""
         key = clean(title)
         if key in self.cache:
-            return self.cache[key]
-        result = self._normalize(title)
-        if len(self.cache) < 200_000:
-            self.cache[key] = result
+            result = self.cache[key]
+        else:
+            result = self._normalize(title)
+            if len(self.cache) < 200_000:
+                self.cache[key] = result
+        if result[0] is None and not result[1] and text and GENERIC_IT.search(key):
+            return self._by_language(text) or result
         return result
+
+    def _by_language(self, text):
+        """Общее название («Программист», «Разработчик»): должность по языку в требованиях.
+        Если упомянуто несколько языков, должность не определяется, чтобы не гадать."""
+        found = {position for position, rx in LANGUAGES if position in self.positions and rx.search(text)}
+        if len(found) == 1:
+            return found.pop(), BY_TEXT, 1.0
+        return None
 
     def _normalize(self, title: str):
         text = f" {clean(title)} "

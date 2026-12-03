@@ -80,7 +80,8 @@ class TrudvsemFullSource(BaseSource):
             col = {name: i for i, name in enumerate(header)}
             need = ("id", "stateRegionCode", "vacancyName", "salaryMin", "salaryMax", "vacancyAddress",
                     "regionName", "fullCompanyName", "experienceRequirements", "scheduleType", "busyType",
-                    "vacancyUrl", "deleted", "responsibilities", "positionRequirements")
+                    "vacancyUrl", "deleted", "responsibilities", "positionRequirements", "hardSkills", "skills",
+                    "qualifications")
             missing = [n for n in need if n not in col]
             if missing:
                 raise RuntimeError(f"в выгрузке нет столбцов: {', '.join(missing)}")
@@ -91,7 +92,9 @@ class TrudvsemFullSource(BaseSource):
                 if len(row) != len(header) or row[col["deleted"]] == "True":
                     continue
                 title = row[col["vacancyName"]]
-                position = match(title)
+                text_desc = clean_html(" ".join(row[col[k]] for k in (
+                    "positionRequirements", "responsibilities", "hardSkills", "skills", "qualifications")))
+                position = match(title, text_desc)
                 if not position:
                     continue
                 address = row[col["vacancyAddress"]] or row[col["regionName"]]
@@ -100,7 +103,6 @@ class TrudvsemFullSource(BaseSource):
                 if not cities:
                     continue
                 schedule = row[col["scheduleType"]]
-                text_desc = clean_html(" ".join([row[col["positionRequirements"]], row[col["responsibilities"]]]))
                 vac = Vacancy(
                     source="trudvsem",
                     external_id=row[col["id"]],

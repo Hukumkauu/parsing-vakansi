@@ -67,8 +67,8 @@ def collect(targets, sources, limit, dictionary=()):
     if bulk:
         normalizer = Normalizer([t["position"] for t in targets], dictionary)
 
-        def match(title):
-            return normalizer.normalize(title)[0]
+        def match(title, text=""):
+            return normalizer.normalize(title, text)[0]
 
         for src in bulk:
             try:
@@ -139,7 +139,7 @@ def process(raw, targets, dictionary, our_pay, min_sample):
         if filters.is_excluded(v):
             dropped["военная служба"] += 1
             continue
-        position, method, _score = normalizer.normalize(v["title"])
+        position, method, _score = normalizer.normalize(v["title"], v.get("description") or "")
         v["experience"] = EXPERIENCE_LEVELS.get(v["experience"], v["experience"])
         if position is None:
             v["reason"] = method or "не совпало с должностями из настроек"
