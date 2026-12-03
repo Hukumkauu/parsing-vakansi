@@ -78,6 +78,19 @@ button.go{background:var(--accent);color:#fff;border-color:var(--accent);cursor:
 .filters button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 a{color:var(--accent)}
 .note{font-size:13px;color:var(--muted);margin-top:6px}
+.why{position:relative;display:inline-block;margin-left:6px;width:18px;height:18px;line-height:18px;text-align:center;
+border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:700;cursor:help}
+.why .tip{display:none;position:absolute;right:0;top:22px;z-index:5;width:340px;text-align:left;white-space:normal;
+background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+box-shadow:0 8px 24px rgba(0,0,0,.25);font-weight:400;font-size:13px;line-height:1.45}
+.why:hover .tip,.why:focus .tip{display:block}
+.tip .ok{color:var(--ok)}.tip .no{color:var(--low)}
+ul.funnel{list-style:none;padding:0;margin:6px 0}ul.funnel li{margin:2px 0}
+.ok{color:var(--ok)}.no{color:var(--low)}
+.vfilters{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.vfilters select,.vfilters input{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+.pager{display:flex;gap:8px;align-items:center;margin:10px 0}
+.pager button{font:inherit;padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
 @media (max-width:480px){select,button.go{min-width:100%}.picker label{width:100%}}
 """
 
@@ -114,6 +127,12 @@ function show() {
     card.appendChild(el('p', '', 'Вакансий с зарплатой меньше ' + DATA.min_sample + ' - медиана не считается, чтобы не вводить в заблуждение.'));
   }
   const p = el('p'); p.textContent = 'Вакансий с зарплатой: ' + r.count + (r.by_source ? ' · ' + r.by_source : ''); card.appendChild(p);
+  if (r.funnel && r.funnel.length) {
+    const f = el('ul', 'funnel');
+    for (const line of r.funnel) { const li = el('li'); li.innerHTML = line; f.appendChild(li); }
+    const d = el('details'); const sm = el('summary', '', 'Почему столько вакансий: что найдено и что отсеяно');
+    d.appendChild(sm); d.appendChild(f); card.appendChild(d);
+  }
   if (r.our_min || r.our_max) {
     const q = el('p'); q.appendChild(document.createTextNode('Вилка банка: ' + fmt(r.our_min) + ' – ' + fmt(r.our_max) + ' '));
     const cls = {'ниже рынка': 'st-low', 'в вилке': 'st-ok', 'выше рынка': 'st-high'}[r.status] || 'st-none';
@@ -139,6 +158,77 @@ function show() {
     wrap.appendChild(t); out.appendChild(wrap);
   }
 }
+// ---------- Все найденные вакансии по сферам ----------
+const vlist = document.getElementById('vlist');
+let cur = null, page = 0;
+const PAGE = 100;
+function loadSphere(i) {
+  if (window.VAC && window.VAC[i]) { showSphere(i); return; }
+  vlist.textContent = 'Загрузка...';
+  const sc = document.createElement('script');
+  sc.src = DATA.data_folder + '/s' + i + '.js';
+  sc.onload = () => showSphere(i);
+  sc.onerror = () => { vlist.textContent = 'Не удалось загрузить список вакансий: папка «' + DATA.data_folder + '» должна лежать рядом со страницей.'; };
+  document.body.appendChild(sc);
+}
+function opt(sel, value, text) { const o = el('option', '', text); o.value = value; sel.appendChild(o); }
+function showSphere(i) {
+  const d = window.VAC[i], L = d.lookups;
+  cur = {d, L}; page = 0;
+  vlist.innerHTML = '';
+  const bar = el('div', 'vfilters');
+  const fp = el('select'), fl = el('select'), fs = el('select'), q = el('input');
+  q.placeholder = 'Поиск по названию или работодателю';
+  opt(fp, '', 'Все должности'); opt(fl, '', 'Все города'); opt(fs, '', 'Все статусы');
+  const used = (k) => [...new Set(d.rows.map(r => r[k]))];
+  used(1).sort((a, b) => L.pos[a].localeCompare(L.pos[b], 'ru')).forEach(v => opt(fp, v, L.pos[v]));
+  used(2).sort((a, b) => L.loc[a].localeCompare(L.loc[b], 'ru')).forEach(v => opt(fl, v, L.loc[v]));
+  opt(fs, 'ok', '✓ в расчёте'); opt(fs, 'no', '✗ все отсеянные');
+  used(5).forEach(v => { if (L.st[v] !== 'в расчёте') opt(fs, v, '✗ ' + L.st[v]); });
+  [fp, fl, fs, q].forEach(x => { bar.appendChild(x); x.addEventListener(x === q ? 'input' : 'change', () => { page = 0; render(); }); });
+  vlist.appendChild(bar);
+  const info = el('div', 'muted'); vlist.appendChild(info);
+  const wrap = el('div', 'table-wrap'); vlist.appendChild(wrap);
+  const pager = el('div', 'pager'); vlist.appendChild(pager);
+  cur.ui = {fp, fl, fs, q, info, wrap, pager};
+  render();
+}
+function render() {
+  const {d, L, ui} = cur;
+  const okIdx = L.st.indexOf('в расчёте'), text = ui.q.value.trim().toLowerCase();
+  const rows = d.rows.filter(r =>
+    (ui.fp.value === '' || r[1] == ui.fp.value) && (ui.fl.value === '' || r[2] == ui.fl.value) &&
+    (ui.fs.value === '' || (ui.fs.value === 'ok' ? r[5] === okIdx : ui.fs.value === 'no' ? r[5] !== okIdx : r[5] == ui.fs.value)) &&
+    (!text || (r[0] + ' ' + r[7]).toLowerCase().includes(text)));
+  const ok = rows.filter(r => r[5] === okIdx).length;
+  ui.info.textContent = 'Найдено: ' + rows.length.toLocaleString('ru-RU') + ' · в расчёте: ' + ok.toLocaleString('ru-RU') + ' · отсеяно: ' + (rows.length - ok).toLocaleString('ru-RU');
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE)); page = Math.min(page, pages - 1);
+  const t = el('table'), head = el('tr');
+  for (const h of ['Вакансия', 'Должность', 'Город', 'Зарплата', 'Работодатель', 'Сайт', 'Статус', 'Ссылка']) head.appendChild(el('th', '', h));
+  t.appendChild(head);
+  for (const r of rows.slice(page * PAGE, page * PAGE + PAGE)) {
+    const tr = el('tr');
+    tr.appendChild(el('td', '', r[0])); tr.appendChild(el('td', '', L.pos[r[1]])); tr.appendChild(el('td', '', L.loc[r[2]]));
+    tr.appendChild(el('td', 'num', r[3] ? fmt(r[3]) : '—')); tr.appendChild(el('td', '', r[7])); tr.appendChild(el('td', '', L.src[r[4]]));
+    tr.appendChild(r[5] === okIdx ? el('td', 'ok', '✓ в расчёте') : el('td', 'no', '✗ ' + L.st[r[5]]));
+    const td = el('td');
+    if (/^https:\/\//.test(r[6])) { const a = el('a', '', 'открыть'); a.href = r[6]; a.target = '_blank'; a.rel = 'noopener'; td.appendChild(a); }
+    tr.appendChild(td); t.appendChild(tr);
+  }
+  ui.wrap.innerHTML = ''; ui.wrap.appendChild(t);
+  ui.pager.innerHTML = '';
+  const prev = el('button', '', '← назад'), next = el('button', '', 'дальше →');
+  prev.disabled = page === 0; next.disabled = page >= pages - 1;
+  prev.onclick = () => { page--; render(); }; next.onclick = () => { page++; render(); };
+  ui.pager.appendChild(prev); ui.pager.appendChild(el('span', 'muted', 'страница ' + (page + 1) + ' из ' + pages)); ui.pager.appendChild(next);
+}
+document.querySelectorAll('#spheres button').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    document.querySelectorAll('#spheres button').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on'); loadSphere(btn.dataset.file);
+  });
+});
+
 pos.addEventListener('change', fillLocations);
 document.getElementById('go').addEventListener('click', show);
 fillLocations();
@@ -159,15 +249,79 @@ document.querySelectorAll('table.sortable').forEach(function (table) {
     });
   });
 });
-document.querySelectorAll('.filters button').forEach(function (btn) {
+document.querySelectorAll('.filters:not(#spheres) button').forEach(function (btn) {
   btn.addEventListener('click', function () {
-    document.querySelectorAll('.filters button').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('.filters:not(#spheres) button').forEach(b => b.classList.remove('on'));
     btn.classList.add('on');
     const s = btn.dataset.sphere;
     document.querySelectorAll('[data-sphere-row]').forEach(e => { e.style.display = (!s || e.dataset.sphereRow === s) ? '' : 'none'; });
   });
 });
 """
+
+
+IN_CALC = "в расчёте"
+
+
+def funnel_lines(funnel):
+    """Разбор строки отчёта: найдено -> отсеяно по причинам -> в расчёте."""
+    total = sum(funnel.values())
+    lines = [f"<b>Найдено: {_int(total)}</b>"]
+    if funnel.get(IN_CALC):
+        lines.append(f"<span class='ok'>✓ в расчёте: {_int(funnel[IN_CALC])}</span>")
+    for reason, n in sorted(funnel.items(), key=lambda x: -x[1]):
+        if reason != IN_CALC:
+            lines.append(f"<span class='no'>✗ {esc(reason)}: {_int(n)}</span>")
+    return lines
+
+
+def funnel_badge(funnel):
+    if not funnel:
+        return ""
+    return ('<span class="why" tabindex="0">i<span class="tip">' + "<br>".join(funnel_lines(funnel))
+            + "</span></span>")
+
+
+def write_vacancy_files(result, folder):
+    """Все найденные вакансии по сферам - отдельные файлы, страница загружает их по требованию.
+    Возвращает список сфер в порядке номеров файлов."""
+    records = result.get("records", [])
+    # вакансия из строки «Россия» показывается один раз, если она уже есть в строке города
+    in_city = {(v["source"], v["external_id"], v["group"]) for v in records if v["target_location"] != "Россия"}
+    seen, items = set(), []
+    for v in records:
+        key = (v["source"], v["external_id"], v["group"], v["target_location"])
+        if key in seen:
+            continue
+        seen.add(key)
+        if v["target_location"] == "Россия" and (v["source"], v["external_id"], v["group"]) in in_city:
+            continue
+        items.append(v)
+    index = {name: {} for name in ("pos", "loc", "st", "src")}
+
+    def idx(kind, value):
+        table = index[kind]
+        if value not in table:
+            table[value] = len(table)
+        return table[value]
+
+    by_sphere = defaultdict(list)
+    for v in items:
+        sphere = SPHERE_OF.get(v["group"], "Другое")
+        by_sphere[sphere].append([
+            v["title"], idx("pos", v["group"]), idx("loc", v["target_location"]), round(v["salary_rub"] or 0),
+            idx("src", SOURCE_NAMES.get(v["source"], v["source"])), idx("st", v["status"]),
+            v["url"] if str(v.get("url", "")).startswith("http") else "", v["employer"],
+        ])
+    os.makedirs(folder, exist_ok=True)
+    order = [sp for sp in SPHERES + ["Другое"] if sp in by_sphere]
+    lookups = {kind: list(table) for kind, table in index.items()}
+    for i, sphere in enumerate(order):
+        rows = sorted(by_sphere[sphere], key=lambda r: (r[5] != index["st"].get(IN_CALC, -1), -r[3]))
+        payload = json.dumps({"lookups": lookups, "rows": rows}, ensure_ascii=False).replace("</", "<\\/")
+        with open(os.path.join(folder, f"s{i}.js"), "w", encoding="utf-8") as f:
+            f.write(f"window.VAC=window.VAC||{{}};window.VAC[{i}]={payload};")
+    return [(sphere, len(by_sphere[sphere])) for sphere in order]
 
 
 def build(result, path, min_sample, public=False):
@@ -217,7 +371,7 @@ def build(result, path, min_sample, public=False):
             f'<td>{esc(s["position"])}</td><td>{esc(s["location"])}</td>'
             f'<td class="num" data-v="{s["median"] or 0}">{money(s["median"])}</td>'
             f'<td class="num" data-v="{s["p25"] or 0}">{money(s["p25"])} – {money(s["p75"])}</td>'
-            f'<td class="num" data-v="{s["count"]}">{s["count"]}</td>'
+            f'<td class="num" data-v="{s["count"]}">{s["count"]}{funnel_badge(s.get("funnel"))}</td>'
             f'<td>{esc(s["sources"])}</td>'
             + ("" if public else
                f'<td class="num" data-v="{s["our_min"] or 0}">{money(s["our_min"])} – {money(s["our_max"])}</td>'
@@ -239,11 +393,17 @@ def build(result, path, min_sample, public=False):
                              "url": v["url"] or ""})
     data = {
         "min_sample": min_sample,
-        "rows": [{k: s[k] for k in ("position", "location", "median", "p25", "p75", "count", "by_source")
-                  + (() if public else ("our_min", "our_max", "deviation", "status"))} for s in stats],
+        "rows": [{**{k: s[k] for k in ("position", "location", "median", "p25", "p75", "count", "by_source")
+                     + (() if public else ("our_min", "our_max", "deviation", "status"))},
+                  "funnel": funnel_lines(s.get("funnel") or {})} for s in stats],
         "vacancies": vac,
     }
+    data_folder = os.path.splitext(os.path.basename(path))[0] + "_data"
+    sphere_files = write_vacancy_files(result, os.path.join(os.path.dirname(path) or ".", data_folder))
+    data["data_folder"] = data_folder
     data_json = json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
+    sphere_buttons = "".join(f'<button data-file="{i}">{esc(sp)} ({_int(n)})</button>'
+                             for i, (sp, n) in enumerate(sphere_files))
     options = "".join(f'<option value="{esc(p)}">{esc(p)}</option>' for p in positions)
     statuses = Counter(s["status"] for s in stats)
 
@@ -285,9 +445,15 @@ def build(result, path, min_sample, public=False):
 <div class="table-wrap"><table class="sortable"><thead><tr><th>Должность</th><th>Город</th><th>Медиана</th>
 <th>25–75 перцентили</th><th>Вакансий</th><th>Источники</th>{"" if public else "<th>Вилка банка</th><th>Отклонение</th><th>Статус</th>"}</tr></thead>
 <tbody>{''.join(table_rows)}</tbody></table></div>
-<p class="note">Нажмите на заголовок столбца, чтобы отсортировать. Медиана считается, если зарплата указана хотя бы
-в {min_sample} вакансиях. Из расчёта убраны повторы, массовые формальные объявления, объявления о военной службе,
-ошибочные зарплаты и выбросы. Подробности и все вакансии - в Excel-файле.</p>
+<p class="note">Нажмите на заголовок столбца, чтобы отсортировать. Наведите на значок «i» рядом с числом вакансий,
+чтобы увидеть, сколько вакансий найдено и почему часть не вошла в расчёт. Медиана считается, если зарплата указана
+хотя бы в {min_sample} вакансиях.</p>
+
+<h2>Все найденные вакансии</h2>
+<p class="muted">Выберите сферу: появятся все найденные вакансии с пометкой ✓ «в расчёте» или ✗ с причиной отсева
+и ссылкой на сайт-источник.</p>
+<div class="filters" id="spheres">{sphere_buttons}</div>
+<div id="vlist"></div>
 </div>
 <script type="application/json" id="data">{data_json}</script>
 <script>{JS}</script></body></html>"""

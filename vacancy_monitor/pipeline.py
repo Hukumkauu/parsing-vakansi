@@ -9,7 +9,7 @@ from statistics import median
 
 from . import filters
 from .models import EXPERIENCE_LEVELS
-from .normalize import Normalizer, clean
+from .normalize import GENERIC_IT, LANGUAGES, Normalizer, clean
 from .sources import HHSource
 from .sources.trudvsem import CITY_TO_REGION
 from .workbook import compare
@@ -23,6 +23,9 @@ SOURCE_TITLES = {"hh": "HeadHunter", "trudvsem": "Работа России", "s
 SALARY_MIN, SALARY_MAX = 10_000, 2_000_000
 # Запасные курсы (сколько единиц валюты за 1 рубль), если hh недоступен
 FALLBACK_RATES = {"RUR": 1.0, "RUB": 1.0, "USD": 0.0125, "EUR": 0.0108, "KZT": 6.2}
+
+AMBIGUOUS = "в требованиях несколько языков"
+IN_CALC = "в расчёте"
 
 # Массовые однотипные объявления: не меньше 20 штук, больше половины выборки,
 # медиана отличается от остальных вакансий той же должности больше чем на 40%
@@ -67,8 +70,19 @@ def collect(targets, sources, limit, dictionary=()):
     if bulk:
         normalizer = Normalizer([t["position"] for t in targets], dictionary)
 
+        positions = {t["position"] for t in targets}
+
         def match(title, text=""):
-            return normalizer.normalize(title, text)[0]
+            """Должности для вакансии и пометка. Общее название с несколькими языками
+            в требованиях («Программист: Python, Java») не учитывается, но показывается в списке."""
+            position = normalizer.normalize(title, text)[0]
+            if position:
+                return [position], ""
+            if GENERIC_IT.search(clean(title)):
+                langs = [p for p, rx in LANGUAGES if p in positions and rx.search(text)]
+                if len(langs) > 1:
+                    return langs, AMBIGUOUS
+            return [], ""
 
         for src in bulk:
             try:
@@ -129,35 +143,50 @@ def process(raw, targets, dictionary, our_pay, min_sample):
     dropped = {"военная служба": 0, "повтор": 0, "массовые объявления": 0, "ошибка в зарплате": 0,
                "выброс": 0, "без зарплаты": 0}
     used, other, seen = [], [], set()
+    records = []  # все найденные вакансии со статусом: «в расчёте» или причина отсева
+
+    def mark(v, status, position=None):
+        v["status"] = status
+        v["group"] = position or v.get("position") or v["target_position"]
+        records.append(v)
 
     for v in raw:
         # одна и та же вакансия могла найтись по разным запросам
-        key = (v["source"], v["external_id"], v["target_location"])
+        key = (v["source"], v["external_id"], v["target_location"], v.get("note") and v["target_position"])
         if key in seen:
             continue
         seen.add(key)
+        v["experience"] = EXPERIENCE_LEVELS.get(v["experience"], v["experience"])
+        if v.get("note"):
+            mark(v, v["note"])
+            continue
         if filters.is_excluded(v):
             dropped["военная служба"] += 1
+            mark(v, "военная служба по контракту")
             continue
         position, method, _score = normalizer.normalize(v["title"], v.get("description") or "")
-        v["experience"] = EXPERIENCE_LEVELS.get(v["experience"], v["experience"])
         if position is None:
             v["reason"] = method or "не совпало с должностями из настроек"
             other.append(v)
+            mark(v, "другая профессия" if not method else method)
             continue
         if (position, v["target_location"]) not in tracked:
             v["reason"] = f"«{position}» не отслеживается в локации {v['target_location']}"
             other.append(v)
+            mark(v, "должность не отслеживается в этом городе", position)
             continue
         if not location_matches(v["target_location"], v["region"]):
             v["reason"] = "другая локация"
             other.append(v)
+            mark(v, "другой город", position)
             continue
         if not v["salary_rub"]:
             dropped["без зарплаты"] += 1
+            mark(v, "не указана зарплата", position)
             continue
         if not SALARY_MIN <= v["salary_rub"] <= SALARY_MAX:
             dropped["ошибка в зарплате"] += 1
+            mark(v, "ошибка в зарплате", position)
             continue
         v["position"], v["match"] = position, method
         used.append(v)
@@ -171,6 +200,7 @@ def process(raw, targets, dictionary, our_pay, min_sample):
              round(v["salary_rub"] or 0, -2))
         if v["employer"] and k in keys:
             dropped["повтор"] += 1
+            mark(v, "повтор объявления")
             continue
         keys.add(k)
         unique.append(v)
@@ -198,6 +228,9 @@ def process(raw, targets, dictionary, our_pay, min_sample):
         cluster.sort(key=lambda v: v["salary_rub"])
         representative = cluster[len(cluster) // 2]
         dropped["массовые объявления"] += len(cluster) - 1
+        for v in cluster:
+            if v is not representative:
+                mark(v, "массовое однотипное объявление")
         log.info("%s, %s: %d однотипных объявлений «%s» посчитаны как одно",
                  key[0], key[1], len(cluster), representative["title"])
         groups[key] = rest + [representative]
@@ -211,8 +244,15 @@ def process(raw, targets, dictionary, our_pay, min_sample):
         for v in items:
             if spread and not (q1 - spread <= v["salary_rub"] <= q3 + spread):
                 dropped["выброс"] += 1
+                mark(v, "зарплата сильно выше или ниже рынка (выброс)")
             else:
                 used.append(v)
+                mark(v, IN_CALC)
+
+    # Разбор по каждой строке отчёта: сколько найдено и почему не вошло в расчёт
+    funnel = {}
+    for v in records:
+        funnel.setdefault((v["group"], v["target_location"]), Counter())[v["status"]] += 1
 
     stats = []
     for target in targets:
@@ -240,9 +280,10 @@ def process(raw, targets, dictionary, our_pay, min_sample):
             "our_max": pay.get("max") if pay else None,
             "deviation": deviation, "status": status if enough else "мало данных",
             "dashboard": key in dashboard,
+            "funnel": dict(funnel.get(key, Counter()).most_common()),
         })
     return {
-        "stats": stats, "used": used, "other": other,
+        "stats": stats, "used": used, "other": other, "records": records,
         "dropped": sum(n for k, n in dropped.items() if k != "без зарплаты"),
         "dropped_detail": dropped,
         "new_synonyms": list(normalizer.new_synonyms.values()),

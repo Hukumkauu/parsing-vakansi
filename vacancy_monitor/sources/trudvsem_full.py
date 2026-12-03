@@ -65,8 +65,8 @@ class TrudvsemFullSource(BaseSource):
     bulk = True  # не ищет по запросам, а читает всю выгрузку сразу
 
     def fetch_all(self, locations, match):
-        """Читает выгрузку. locations - отслеживаемые города,
-        match(название) -> должность или None. Возвращает список (Vacancy, город)."""
+        """Читает выгрузку. locations - отслеживаемые города, match(название, требования) ->
+        (список должностей, пометка). Возвращает список (Vacancy, город)."""
         keys = {loc: location_key(loc) for loc in locations}
         result, total = [], 0
         log.info("Работа России: скачиваю полную выгрузку вакансий (около 1,8 ГБ, читается потоком)...")
@@ -94,8 +94,8 @@ class TrudvsemFullSource(BaseSource):
                 title = row[col["vacancyName"]]
                 text_desc = clean_html(" ".join(row[col[k]] for k in (
                     "positionRequirements", "responsibilities", "hardSkills", "skills", "qualifications")))
-                position = match(title, text_desc)
-                if not position:
+                positions, note = match(title, text_desc)
+                if not positions:
                     continue
                 address = row[col["vacancyAddress"]] or row[col["regionName"]]
                 cities = [loc for loc, key in keys.items()
@@ -119,9 +119,10 @@ class TrudvsemFullSource(BaseSource):
                     remote="удал" in schedule.lower(),
                     description=text_desc[:2000],
                 )
-                vac.profession = position
-                for city in cities:
-                    result.append((vac, city))
+                for position in positions:
+                    copy = Vacancy(**{**vac.__dict__, "profession": position, "note": note})
+                    for city in cities:
+                        result.append((copy, city))
         log.info("Работа России: всего в выгрузке %d вакансий, по нашим должностям и городам %d",
                  total, len(result))
         self.last_total = total

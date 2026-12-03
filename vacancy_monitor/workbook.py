@@ -282,6 +282,15 @@ DEFAULT_DICTIONARY = [
 SOURCE_NAMES = {"hh": "HeadHunter", "trudvsem": "Работа России", "superjob": "SuperJob"}
 
 
+def _funnel_text(funnel):
+    total = sum(funnel.values())
+    if not total:
+        return ""
+    parts = [f"в расчёте {funnel.get('в расчёте', 0)}"]
+    parts += [f"{reason} {n}" for reason, n in sorted(funnel.items(), key=lambda x: -x[1]) if reason != "в расчёте"]
+    return f"найдено {total}: " + "; ".join(parts)
+
+
 def _url(v):
     """Ссылка на вакансию на сайте-источнике."""
     url = v.get("url") or ""
@@ -561,13 +570,13 @@ def write_report(path, result, history, new_synonyms, enabled=None):
         rows.append([
             s["position"], s["location"], s["median"], s["p25"], s["p75"], s["count"],
             s["sources"], s["by_source"], result["date"], s["our_min"], s["our_max"],
-            s["deviation"], s["status"], link,
+            s["deviation"], s["status"], link, _funnel_text(s.get("funnel") or {}),
         ])
     _table(ws, ["Должность", "Локация", "Медиана", "25 перцентиль", "75 перцентиль",
                 "Вакансий с з/п", "Источник", "Медиана по источникам", "Дата актуальности",
                 "Наша вилка мин", "Наша вилка макс", "Отклонение (наша з/п от медианы)", "Статус",
-                "Вакансии"],
-           rows, [36, 16, 13, 13, 13, 10, 22, 34, 13, 13, 13, 16, 14, 14],
+                "Вакансии", "Разбор: найдено и почему отсеяно"],
+           rows, [36, 16, 13, 13, 13, 10, 22, 34, 13, 13, 13, 16, 14, 14, 70],
            money_cols=(3, 4, 5, 10, 11), percent_cols=(12,), date_cols=(9,), link_cols=(14,))
     n = len(rows) + 1
     for status, color in ((STATUS_LOW, "F8CBAD"), (STATUS_OK, "C6EFCE"), (STATUS_HIGH, "BDD7EE")):

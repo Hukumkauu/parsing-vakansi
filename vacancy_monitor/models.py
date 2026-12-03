@@ -32,6 +32,7 @@ class Vacancy:
     description: str = ""
     skills: List[str] = field(default_factory=list)
     profession: str = ""
+    note: str = ""  # причина, по которой вакансия заранее не берётся в расчёт
 
     def salary_rub(self, rates: dict) -> Optional[float]:
         """Средняя зарплата вакансии в рублях или None."""
